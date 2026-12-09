@@ -220,12 +220,14 @@ nav button.on{color:var(--gold)}
   <main>
     <section class="tabpage" id="page-money"></section>
     <section class="tabpage" id="page-stock"></section>
+    <section class="tabpage" id="page-savings"></section>
     <section class="tabpage" id="page-reports"></section>
     <section class="tabpage" id="page-events"></section>
   </main>
   <nav id="tabbar">
     <button data-tab="money" class="on"><span class="ni">💰</span>مصروف البيت</button>
     <button data-tab="stock"><span class="ni">🧺</span>الخزين</button>
+    <button data-tab="savings"><span class="ni">🐷</span>المدخرات</button>
     <button data-tab="reports"><span class="ni">📊</span>التقارير</button>
     <button data-tab="events"><span class="ni">🔔</span>التنبيهات</button>
   </nav>
@@ -346,7 +348,7 @@ function fmtDayAr(iso){ try { return new Intl.DateTimeFormat("ar-EG",{day:"numer
 function toast(msg){ const t = $("#toast"); t.textContent = msg; t.style.display = "block"; setTimeout(()=>{ t.style.display = "none"; }, 2200); }
 
 /* ================= state ================= */
-let session = null, entries = [], items = [], events = [], notes = [], cats = [], outbox = [];
+let session = null, entries = [], items = [], events = [], notes = [], cats = [], savings = [], outbox = [];
 let currentTab = "money";
 let repType = "month", repCursor = todayISO();
 let stockSearch = "";
@@ -357,11 +359,11 @@ let signupMode = false;
 
 function loadLocal(){
   try { session = JSON.parse(localStorage.getItem(LS_SESSION) || "null"); } catch(e){ session = null; }
-  try { const c = JSON.parse(localStorage.getItem(LS_CACHE) || "{}"); entries = c.entries || []; items = c.items || []; events = c.events || []; notes = c.notes || []; cats = c.cats || []; } catch(e){ entries = []; items = []; events = []; notes = []; cats = []; }
+  try { const c = JSON.parse(localStorage.getItem(LS_CACHE) || "{}"); entries = c.entries || []; items = c.items || []; events = c.events || []; notes = c.notes || []; cats = c.cats || []; savings = c.savings || []; } catch(e){ entries = []; items = []; events = []; notes = []; cats = []; savings = []; }
   try { outbox = JSON.parse(localStorage.getItem(LS_OUTBOX) || "[]"); } catch(e){ outbox = []; }
 }
 function saveLocal(){
-  localStorage.setItem(LS_CACHE, JSON.stringify({entries, items, events, notes, cats}));
+  localStorage.setItem(LS_CACHE, JSON.stringify({entries, items, events, notes, cats, savings}));
   localStorage.setItem(LS_OUTBOX, JSON.stringify(outbox));
   if (session) localStorage.setItem(LS_SESSION, JSON.stringify(session)); else localStorage.removeItem(LS_SESSION);
   renderSyncBar();
@@ -420,6 +422,7 @@ async function pullAll(){
     entries = await re.json(); items = await ri.json(); events = await rv.json();
     try { const rn = await api("home_notes?select=*&order=created_at.asc"); if (rn.ok) notes = await rn.json(); } catch(e){}
     try { const rc = await api("home_categories?select=*&order=created_at.asc"); if (rc.ok) cats = await rc.json(); } catch(e){}
+    try { const rs = await api("home_savings?select=*&order=entry_date.asc,created_at.asc"); if (rs.ok) savings = await rs.json(); } catch(e){}
     saveLocal(); return true;
   } catch(e){ return false; }
 }
@@ -472,6 +475,18 @@ function deleteNote(id){
   notes = notes.filter((n) => n.id !== id);
   outbox = outbox.filter((o) => !(o.kind === "insert" && o.row && o.row.id === id));
   queueOp({kind:"delete", table:"home_notes", id: id});
+  saveLocal(); render();
+}
+function addSaving(type, data){
+  const row = { id: uid(), type: type, amount: Number(data.amount) || 0, note: data.note || null, entry_date: data.date || todayISO(), created_at: new Date().toISOString(), created_by: session ? session.user_id : null };
+  savings.push(row);
+  queueOp({kind:"insert", table:"home_savings", row: row});
+  saveLocal(); render();
+}
+function deleteSaving(id){
+  savings = savings.filter((s) => s.id !== id);
+  outbox = outbox.filter((o) => !(o.kind === "insert" && o.row && o.row.id === id));
+  queueOp({kind:"delete", table:"home_savings", id: id});
   saveLocal(); render();
 }
 function addItem(data){
@@ -905,6 +920,59 @@ function renderStock(){
   }));
 }
 
+/* ================= render: savings ================= */
+function renderSavings(){
+  let sin = 0, sout = 0;
+  savings.forEach((s) => { if (s.type === "in") sin += Number(s.amount) || 0; else sout += Number(s.amount) || 0; });
+  let h = '<div class="hero"><div class="lbl">إجمالي المدخرات</div><div class="bal">' + fmt(sin - sout) + ' <small>جنيه</small></div>' +
+    '<div class="rowline"><div style="flex:1"><span>إجمالي اللي اتحوش:</span> <b>' + fmt(sin) + "</b></div>" +
+    '<div style="flex:1"><span>إجمالي اللي اتسحب:</span> <b>' + fmt(sout) + "</b></div></div></div>";
+  h += '<div class="actions"><button class="btn btn-gold" id="b_sav_in">+ أضف للمدخرات</button><button class="btn btn-terra" id="b_sav_out">− اسحب من المدخرات</button></div>';
+  h += '<div class="sec-title">حركات المدخرات</div>';
+  const sorted = savings.slice().sort((a, b) => (a.entry_date < b.entry_date ? -1 : a.entry_date > b.entry_date ? 1 : (a.created_at < b.created_at ? -1 : 1)));
+  const balAfter = {};
+  let run = 0;
+  sorted.forEach((s) => { run += s.type === "in" ? (Number(s.amount) || 0) : -(Number(s.amount) || 0); balAfter[s.id] = run; });
+  if (!sorted.length) h += '<div class="card empty">لسه مفيش مدخرات — ابدأ بـ«أضف للمدخرات»</div>';
+  const byDay = {};
+  sorted.slice().reverse().forEach((s) => { (byDay[s.entry_date] = byDay[s.entry_date] || []).push(s); });
+  Object.keys(byDay).sort().reverse().forEach((day) => {
+    h += '<div class="day-head">' + (day === todayISO() ? "النهاردة — " : "") + fmtDateAr(day) + "</div>";
+    byDay[day].forEach((s) => {
+      const isIn = s.type === "in";
+      h += '<div class="entry"><div class="ic ' + (isIn ? "plus" : "minus") + '">' + (isIn ? "+" : "−") + "</div>" +
+        '<div class="mid"><div class="t">' + (isIn ? "إضافة للمدخرات" : "سحب من المدخرات") + "</div>" +
+        (s.note ? '<div class="n">' + esc(s.note) + "</div>" : "") +
+        '<div class="r">المدخرات بعدها: ' + fmt(balAfter[s.id]) + ' جنيه</div></div>' +
+        '<div class="amt ' + (isIn ? "plus" : "minus") + '">' + (isIn ? "+" : "−") + " " + fmt(s.amount) + "</div>" +
+        '<button class="icon-btn" data-del-saving="' + s.id + '" title="حذف">🗑</button></div>';
+    });
+  });
+  $("#page-savings").innerHTML = h;
+  $("#b_sav_in").addEventListener("click", () => sheetSaving("in"));
+  $("#b_sav_out").addEventListener("click", () => sheetSaving("out"));
+  document.querySelectorAll("[data-del-saving]").forEach((b) => b.addEventListener("click", async () => {
+    if (await confirmDialog("تحذف الحركة دي نهائي؟")) { deleteSaving(b.getAttribute("data-del-saving")); toast("اتحذفت"); }
+  }));
+}
+function sheetSaving(type){
+  const isIn = type === "in";
+  openSheet(
+    "<h3>" + (isIn ? "🐷 أضف للمدخرات" : "− اسحب من المدخرات") + "</h3>" +
+    '<div class="f"><label>المبلغ (جنيه)</label><input type="number" id="f_amount" inputmode="decimal" min="0" step="any"></div>' +
+    '<div class="f"><label>التاريخ</label><input type="date" id="f_date" value="' + todayISO() + '"></div>' +
+    '<div class="f"><label>ملحوظة (اختياري)</label><input type="text" id="f_note"></div>' +
+    '<button class="save" id="f_save">حفظ</button><button class="cancel" onclick="closeSheet()">إلغاء</button>'
+  );
+  $("#f_save").addEventListener("click", () => {
+    const amount = Number($("#f_amount").value);
+    if (!amount || amount <= 0){ toast("اكتب المبلغ الأول"); return; }
+    addSaving(type, { amount: amount, date: $("#f_date").value || todayISO(), note: $("#f_note").value.trim() });
+    closeSheet(); toast(isIn ? "اتضافت للمدخرات ✓" : "اتسحبت من المدخرات ✓");
+  });
+  setTimeout(() => $("#f_amount").focus(), 60);
+}
+
 /* ================= render: reports ================= */
 function periodRange(){
   const c = new Date(repCursor + "T00:00:00");
@@ -995,7 +1063,7 @@ function renderEvents(){
 /* ================= shell ================= */
 function render(){
   if (!session) return;
-  renderMoney(); renderStock(); renderReports(); renderEvents();
+  renderMoney(); renderStock(); renderSavings(); renderReports(); renderEvents();
   document.querySelectorAll(".tabpage").forEach((p) => p.classList.remove("active"));
   $("#page-" + currentTab).classList.add("active");
   document.querySelectorAll("#tabbar button").forEach((b) => b.classList.toggle("on", b.getAttribute("data-tab") === currentTab));

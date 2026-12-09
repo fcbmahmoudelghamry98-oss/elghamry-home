@@ -40,6 +40,16 @@ create table if not exists public.home_categories (
   created_at timestamptz not null default now()
 );
 
+create table if not exists public.home_savings (
+  id uuid primary key default gen_random_uuid(),
+  type text not null check (type in ('in','out')),
+  amount numeric not null default 0,
+  note text,
+  entry_date date not null default current_date,
+  created_at timestamptz not null default now(),
+  created_by uuid
+);
+
 create table if not exists public.home_events (
   id uuid primary key default gen_random_uuid(),
   name text not null,
@@ -54,10 +64,11 @@ alter table public.home_items   enable row level security;
 alter table public.home_events  enable row level security;
 alter table public.home_notes   enable row level security;
 alter table public.home_categories enable row level security;
+alter table public.home_savings  enable row level security;
 
 -- بيانات البيت مشتركة: أي مستخدم مسجّل دخول يقدر يشوف ويعدّل كل حاجة
 -- صلاحيات الجداول لدور المستخدم المسجّل (من غيرها الـAPI يرفض بـ permission denied)
-grant select, insert, update, delete on public.home_entries, public.home_items, public.home_events, public.home_notes, public.home_categories to authenticated;
+grant select, insert, update, delete on public.home_entries, public.home_items, public.home_events, public.home_notes, public.home_categories, public.home_savings to authenticated;
 
 drop policy if exists "home shared access" on public.home_entries;
 create policy "home shared access" on public.home_entries
@@ -77,4 +88,8 @@ create policy "home shared access" on public.home_notes
 
 drop policy if exists "home shared access" on public.home_categories;
 create policy "home shared access" on public.home_categories
+  for all to authenticated using (true) with check (true);
+
+drop policy if exists "home shared access" on public.home_savings;
+create policy "home shared access" on public.home_savings
   for all to authenticated using (true) with check (true);
