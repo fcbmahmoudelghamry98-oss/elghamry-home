@@ -220,16 +220,14 @@ nav button.on{color:var(--gold)}
   <main>
     <section class="tabpage" id="page-money"></section>
     <section class="tabpage" id="page-stock"></section>
-    <section class="tabpage" id="page-savings"></section>
     <section class="tabpage" id="page-reports"></section>
-    <section class="tabpage" id="page-events"></section>
+    <section class="tabpage" id="page-savings"></section>
   </main>
   <nav id="tabbar">
     <button data-tab="money" class="on"><span class="ni">💰</span>مصروف البيت</button>
     <button data-tab="stock"><span class="ni">🧺</span>الخزين</button>
-    <button data-tab="savings"><span class="ni">🐷</span>المدخرات</button>
     <button data-tab="reports"><span class="ni">📊</span>التقارير</button>
-    <button data-tab="events"><span class="ni">🔔</span>التنبيهات</button>
+    <button data-tab="savings"><span class="ni">🐷</span>المدخرات</button>
   </nav>
 </div>
 
@@ -1037,33 +1035,10 @@ function renderReports(){
   if (rdt) rdt.addEventListener("click", () => { repDistOpen = !repDistOpen; renderReports(); });
 }
 
-/* ================= render: events ================= */
-function renderEvents(){
-  const list = events.slice().sort((a, b) => daysLeft(a) - daysLeft(b));
-  let h = '<div class="sec-title">الأحداث المهمة الجاية</div>';
-  if (!list.length) h += '<div class="card empty">مفيش أحداث لسه — ضيف أول حدث مهم</div>';
-  const repLabel = { none: "مرة واحدة", monthly: "كل شهر", yearly: "كل سنة" };
-  list.forEach((ev) => {
-    const d = daysLeft(ev);
-    const when = d < 0 ? "عدّى" : d === 0 ? "النهاردة" : d === 1 ? "بكرة" : "فاضل " + d + " يوم";
-    h += '<div class="evrow"><div class="mid"><div class="t">' + esc(ev.name) + '</div><div class="d">' +
-      fmtDateAr(isoOf(nextOccurrence(ev))) + " · " + esc(repLabel[ev.repeat] || "") +
-      ((Number(ev.alert_days) || 0) > 0 ? " · تنبيه قبلها بـ" + ev.alert_days + " يوم" : " · تنبيه في نفس اليوم") + "</div></div>" +
-      '<div class="left"><div class="n">' + (d < 0 ? "—" : d) + '</div><div class="w">' + esc(when) + "</div></div>" +
-      '<button class="icon-btn" data-del-event="' + ev.id + '" title="حذف">🗑</button></div>';
-  });
-  h += '<button class="add-fab" id="b_event">+ حدث مهم جديد</button>';
-  $("#page-events").innerHTML = h;
-  $("#b_event").addEventListener("click", sheetEvent);
-  document.querySelectorAll("[data-del-event]").forEach((b) => b.addEventListener("click", async () => {
-    if (await confirmDialog("تحذف الحدث ده نهائي؟")) { deleteEvent(b.getAttribute("data-del-event")); toast("اتحذف الحدث"); }
-  }));
-}
-
 /* ================= shell ================= */
 function render(){
   if (!session) return;
-  renderMoney(); renderStock(); renderSavings(); renderReports(); renderEvents();
+  renderMoney(); renderStock(); renderSavings(); renderReports();
   document.querySelectorAll(".tabpage").forEach((p) => p.classList.remove("active"));
   $("#page-" + currentTab).classList.add("active");
   document.querySelectorAll("#tabbar button").forEach((b) => b.classList.toggle("on", b.getAttribute("data-tab") === currentTab));
