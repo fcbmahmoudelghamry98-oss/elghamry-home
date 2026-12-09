@@ -184,6 +184,7 @@ nav button.on{color:var(--gold)}
 #setupmsg .card{padding:22px}
 #toast{position:fixed; bottom:104px; right:50%; transform:translateX(50%); background:var(--hero); color:var(--hero-text); padding:10px 18px; border-radius:999px; font-size:14px; font-weight:800; z-index:80; display:none; box-shadow:0 6px 18px rgba(0,0,0,.25)}
 .add-fab{width:100%; border:2px dashed var(--gold2); background:#FBF6E9; color:var(--gold); border-radius:16px; padding:13px; font-size:15px; font-weight:900; margin-top:6px}
+.fab{position:fixed; bottom:88px; left:16px; z-index:40; border:none; background:var(--gold); color:#fff; font-family:inherit; font-weight:900; font-size:14.5px; border-radius:999px; padding:12px 20px; box-shadow:0 6px 18px rgba(0,0,0,.25); cursor:pointer}
 </style>
 </head>
 <body>
@@ -849,20 +850,20 @@ function renderStock(){
     h += '<div class="sec-title">' + esc(stockView) + "</div>";
     if (!list.length) h += '<div class="card empty">فاضي</div>';
     list.forEach((it) => { h += stockItemRow(it, false); });
-    h += '<button class="mini-add" data-add-cat="' + esc(stockView) + '">+ ضيف صنف هنا</button>';
   } else {
     stockCategories().forEach((cat) => {
       const count = items.filter((it) => (it.category || "أخرى") === cat).length;
       h += '<div class="acc" style="display:flex; align-items:center"><button class="acc-head" style="flex:1" data-acc="' + esc(cat) + '"><span>' + esc(cat) + (count ? ' <small>(' + count + ')</small>' : '') + '</span><span class="acc-arrow">◂</span></button>' +
         '<button class="icon-btn" data-del-cat="' + esc(cat) + '" title="حذف القسم">🗑</button></div>';
     });
-    h += '<button class="mini-add" id="b_cat">+ ضيف قسم جديد</button>';
   }
-  h += '<button class="add-fab" id="b_item">+ صنف جديد</button>';
+  if (q || stockView) h += '<button class="fab" id="b_item">+ إضافة صنف</button>';
+  else h += '<button class="fab" id="b_cat">+ إضافة بند</button>';
   $("#page-stock").innerHTML = h;
   const si = $("#stock_search");
   si.addEventListener("input", () => { stockSearch = si.value; renderStock(); const n = $("#stock_search"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); });
-  $("#b_item").addEventListener("click", () => sheetItem(stockView || undefined));
+  const bi = $("#b_item");
+  if (bi) bi.addEventListener("click", () => sheetItem(stockView || undefined));
   $("#b_cart").addEventListener("click", sheetCart);
   const bb = $("#b_stock_back");
   if (bb) bb.addEventListener("click", () => { stockView = null; renderStock(); });
