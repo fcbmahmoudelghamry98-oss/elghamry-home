@@ -23,6 +23,16 @@ create table if not exists public.home_items (
   created_at timestamptz not null default now()
 );
 
+create table if not exists public.home_notes (
+  id uuid primary key default gen_random_uuid(),
+  month text not null,
+  category text,
+  amount numeric,
+  note text not null,
+  created_at timestamptz not null default now(),
+  created_by uuid
+);
+
 create table if not exists public.home_events (
   id uuid primary key default gen_random_uuid(),
   name text not null,
@@ -35,8 +45,12 @@ create table if not exists public.home_events (
 alter table public.home_entries enable row level security;
 alter table public.home_items   enable row level security;
 alter table public.home_events  enable row level security;
+alter table public.home_notes   enable row level security;
 
 -- بيانات البيت مشتركة: أي مستخدم مسجّل دخول يقدر يشوف ويعدّل كل حاجة
+-- صلاحيات الجداول لدور المستخدم المسجّل (من غيرها الـAPI يرفض بـ permission denied)
+grant select, insert, update, delete on public.home_entries, public.home_items, public.home_events, public.home_notes to authenticated;
+
 drop policy if exists "home shared access" on public.home_entries;
 create policy "home shared access" on public.home_entries
   for all to authenticated using (true) with check (true);
@@ -47,4 +61,8 @@ create policy "home shared access" on public.home_items
 
 drop policy if exists "home shared access" on public.home_events;
 create policy "home shared access" on public.home_events
+  for all to authenticated using (true) with check (true);
+
+drop policy if exists "home shared access" on public.home_notes;
+create policy "home shared access" on public.home_notes
   for all to authenticated using (true) with check (true);

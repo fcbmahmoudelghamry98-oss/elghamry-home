@@ -87,6 +87,12 @@ main{padding:14px 16px 0; max-width:640px; margin:0 auto}
 .icon-btn.cart{border-radius:10px; padding:4px 6px}
 .icon-btn.cart.on{background:#F3E3B3; box-shadow:inset 0 0 0 1.5px var(--gold)}
 .cartbar{width:100%; margin:10px 0 2px; padding:10px; border:1.5px dashed var(--gold); background:#FBF6E9; color:var(--gold-d); font-family:inherit; font-weight:800; font-size:14px; border-radius:12px; cursor:pointer}
+.backbar{width:100%; margin:10px 0 2px; padding:10px; border:1.5px solid var(--gold); background:#fff; color:var(--gold-d); font-family:inherit; font-weight:800; font-size:14px; border-radius:12px; cursor:pointer; text-align:right}
+.note-row{background:#fff; border:1px solid #E7DCC4; border-radius:12px; padding:10px 12px; margin:8px 0; display:flex; align-items:flex-start; gap:8px}
+.note-row .nt{flex:1; font-weight:700; font-size:14.5px}
+.note-row .nm{font-size:12px; color:#A08C5B; font-weight:700; margin-top:2px}
+.month-nav{display:flex; align-items:center; gap:6px}
+.month-nav button{border:1.5px solid var(--gold); background:#fff; color:var(--gold-d); border-radius:999px; width:30px; height:30px; font-size:15px; cursor:pointer; font-family:inherit; font-weight:900; line-height:1}
 
 /* ---------- alert strip ---------- */
 .alertstrip{background:#FBF0D3; border:1px solid var(--gold2); border-radius:16px; padding:10px 14px; margin-bottom:12px; font-size:14px}
@@ -251,6 +257,13 @@ function allCategories(){
 function categoryOptions(selected){
   return optionsHtml(allCategories(), selected) + '<option value="__other__">+ أضف بند جديد بنفسك…</option>';
 }
+const STOCK_EXCLUDED = ["مناسبات","هدايا","خروجات","ملابس"];
+function stockCategories(){
+  return allCategories().filter((c) => STOCK_EXCLUDED.indexOf(c) === -1);
+}
+function stockCategoryOptions(selected){
+  return optionsHtml(stockCategories(), selected) + '<option value="__other__">+ أضف بند جديد بنفسك…</option>';
+}
 function resolveCategory(){
   const sel = $("#f_cat");
   if (!sel) return null;
@@ -284,19 +297,21 @@ function fmtDayAr(iso){ try { return new Intl.DateTimeFormat("ar-EG",{day:"numer
 function toast(msg){ const t = $("#toast"); t.textContent = msg; t.style.display = "block"; setTimeout(()=>{ t.style.display = "none"; }, 2200); }
 
 /* ================= state ================= */
-let session = null, entries = [], items = [], events = [], outbox = [];
+let session = null, entries = [], items = [], events = [], notes = [], outbox = [];
 let currentTab = "money";
 let repType = "month", repCursor = todayISO();
 let stockSearch = "";
+let stockView = null;
+let noteMonth = todayISO().slice(0, 7);
 let signupMode = false;
 
 function loadLocal(){
   try { session = JSON.parse(localStorage.getItem(LS_SESSION) || "null"); } catch(e){ session = null; }
-  try { const c = JSON.parse(localStorage.getItem(LS_CACHE) || "{}"); entries = c.entries || []; items = c.items || []; events = c.events || []; } catch(e){ entries = []; items = []; events = []; }
+  try { const c = JSON.parse(localStorage.getItem(LS_CACHE) || "{}"); entries = c.entries || []; items = c.items || []; events = c.events || []; notes = c.notes || []; } catch(e){ entries = []; items = []; events = []; notes = []; }
   try { outbox = JSON.parse(localStorage.getItem(LS_OUTBOX) || "[]"); } catch(e){ outbox = []; }
 }
 function saveLocal(){
-  localStorage.setItem(LS_CACHE, JSON.stringify({entries, items, events}));
+  localStorage.setItem(LS_CACHE, JSON.stringify({entries, items, events, notes}));
   localStorage.setItem(LS_OUTBOX, JSON.stringify(outbox));
   if (session) localStorage.setItem(LS_SESSION, JSON.stringify(session)); else localStorage.removeItem(LS_SESSION);
   renderSyncBar();
@@ -353,6 +368,7 @@ async function pullAll(){
     ]);
     if (!re.ok || !ri.ok || !rv.ok) return false;
     entries = await re.json(); items = await ri.json(); events = await rv.json();
+    try { const rn = await api("home_notes?select=*&order=created_at.asc"); if (rn.ok) notes = await rn.json(); } catch(e){}
     saveLocal(); return true;
   } catch(e){ return false; }
 }
@@ -393,6 +409,18 @@ function deleteEntry(id){
   entries = entries.filter((e) => e.id !== id);
   outbox = outbox.filter((o) => !(o.kind === "insert" && o.row && o.row.id === id));
   queueOp({kind:"delete", table:"home_entries", id: id});
+  saveLocal(); render();
+}
+function addNote(data){
+  const row = { id: uid(), month: data.month || todayISO().slice(0, 7), category: data.category || null, amount: data.amount === "" || data.amount == null ? null : Number(data.amount), note: data.note, created_at: new Date().toISOString(), created_by: session ? session.user_id : null };
+  notes.push(row);
+  queueOp({kind:"insert", table:"home_notes", row: row});
+  saveLocal(); render();
+}
+function deleteNote(id){
+  notes = notes.filter((n) => n.id !== id);
+  outbox = outbox.filter((o) => !(o.kind === "insert" && o.row && o.row.id === id));
+  queueOp({kind:"delete", table:"home_notes", id: id});
   saveLocal(); render();
 }
 function addItem(data){
@@ -502,6 +530,34 @@ function sheetMoneyIn(){
   setTimeout(() => $("#f_amount").focus(), 60);
 }
 
+function moveNoteMonth(dir){
+  const d = new Date(noteMonth + "-01T00:00:00");
+  d.setMonth(d.getMonth() + dir);
+  noteMonth = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
+  renderMoney();
+}
+function sheetNote(){
+  openSheet(
+    "<h3>📝 نوتة جديدة</h3>" +
+    '<div class="f"><label>النوتة</label><input type="text" id="f_ntext" placeholder="مثال: هدوم العيال، أو هدية ولادة"></div>' +
+    '<div class="f"><label>البند (اختياري)</label><select id="f_ncat"><option value="">من غير بند</option>' + optionsHtml(allCategories(), "") + "</select></div>" +
+    '<div class="frow">' +
+      '<div class="f"><label>مبلغ متوقع (اختياري)</label><input type="number" id="f_namount" inputmode="decimal" min="0" step="any"></div>' +
+      '<div class="f"><label>الشهر</label><input type="month" id="f_nmonth" value="' + noteMonth + '"></div>' +
+    "</div>" +
+    '<button class="save" id="f_save">حفظ النوتة</button><button class="cancel" onclick="closeSheet()">إلغاء</button>'
+  );
+  $("#f_save").addEventListener("click", () => {
+    const text = $("#f_ntext").value.trim();
+    if (!text){ toast("اكتب النوتة الأول"); return; }
+    const m = $("#f_nmonth").value || noteMonth;
+    noteMonth = m;
+    addNote({ month: m, category: $("#f_ncat").value || null, amount: $("#f_namount").value, note: text });
+    closeSheet(); toast("اتسجّلت النوتة ✓");
+  });
+  setTimeout(() => $("#f_ntext").focus(), 60);
+}
+
 function sheetExpense(){
   const itemOptions = items.length
     ? items.map((it) => '<option value="' + it.id + '">' + esc(it.name) + " (" + esc(it.category || "") + ")</option>").join("")
@@ -543,7 +599,7 @@ function sheetItem(presetCat){
   openSheet(
     "<h3>+ صنف جديد في الخزين</h3>" +
     '<div class="f"><label>اسم الصنف</label><input type="text" id="f_name"></div>' +
-    '<div class="f"><label>القسم</label><select id="f_cat">' + categoryOptions(presetCat || "لحوم") + "</select></div>" +
+    '<div class="f"><label>القسم</label><select id="f_cat">' + stockCategoryOptions(presetCat || "لحوم") + "</select></div>" +
     '<div class="f" id="f_cat_other_box" style="display:none"><label>اكتب اسم القسم</label><input type="text" id="f_cat_other"></div>' +
     '<div class="frow">' +
       '<div class="f"><label>الكمية</label><input type="number" id="f_qty" inputmode="decimal" min="0" step="any" value="0"></div>' +
@@ -635,6 +691,23 @@ function renderMoney(){
        '<div style="flex:1"><span>إجمالي المصاريف:</span> <b>' + fmt(t.tout) + "</b></div></div></div>";
   h += '<div class="actions"><button class="btn btn-gold" id="b_in">+ أضف للمصروف</button><button class="btn btn-terra" id="b_out">− سجّل مصروف</button></div>';
 
+  const mNotes = notes.filter((n) => n.month === noteMonth);
+  const mExpected = mNotes.reduce((s, n) => s + (Number(n.amount) || 0), 0);
+  let mLabel = noteMonth;
+  try { mLabel = new Intl.DateTimeFormat("ar-EG", {month:"long", year:"numeric"}).format(new Date(noteMonth + "-01T00:00:00")); } catch(e){}
+  h += '<div class="sec-title">📝 نوتة الشهر — حساباتك الجاية</div>';
+  h += '<div class="period-nav"><button id="note_prev">‹</button><div class="pl">' + esc(mLabel) + '</div><button id="note_next">›</button></div>';
+  if (!mNotes.length) h += '<div class="card empty">مفيش نوتات للشهر ده — لو فيه مصروف جاي اكتبه هنا عشان تعمله حسابه من أول الشهر</div>';
+  mNotes.forEach((n) => {
+    const meta = [];
+    if (n.category) meta.push("البند: " + n.category);
+    if (n.amount != null && Number(n.amount) > 0) meta.push("متوقع: " + fmt(n.amount) + " جنيه");
+    h += '<div class="note-row"><div class="nt">' + esc(n.note) + (meta.length ? '<div class="nm">' + esc(meta.join(" · ")) + "</div>" : "") + "</div>" +
+      '<button class="icon-btn" data-del-note="' + n.id + '" title="حذف">🗑</button></div>';
+  });
+  if (mExpected > 0) h += '<div class="day-head">إجمالي المتوقع للشهر ده: ' + fmt(mExpected) + " جنيه</div>";
+  h += '<button class="mini-add" id="b_note">+ ضيف نوتة</button>';
+
   const dist = categoryTotals(entries);
   if (dist.length){
     h += '<button class="dist-toggle" id="dist_toggle"><span class="sec-title">التوزيع — المصاريف حسب البند</span><span class="acc-arrow">' + (distOpen ? "▾" : "◂") + "</span></button>";
@@ -666,6 +739,12 @@ function renderMoney(){
   $("#b_out").addEventListener("click", sheetExpense);
   const dt = $("#dist_toggle");
   if (dt) dt.addEventListener("click", () => { distOpen = !distOpen; renderMoney(); });
+  $("#note_prev").addEventListener("click", () => moveNoteMonth(-1));
+  $("#note_next").addEventListener("click", () => moveNoteMonth(1));
+  $("#b_note").addEventListener("click", () => sheetNote());
+  document.querySelectorAll("[data-del-note]").forEach((b) => b.addEventListener("click", async () => {
+    if (await confirmDialog("تحذف النوتة دي نهائي؟")) { deleteNote(b.getAttribute("data-del-note")); toast("اتحذفت النوتة"); }
+  }));
   document.querySelectorAll("[data-del-entry]").forEach((b) => b.addEventListener("click", async () => {
     if (await confirmDialog("تحذف الحركة دي نهائي؟")) { deleteEntry(b.getAttribute("data-del-entry")); toast("اتحذفت"); }
   }));
@@ -675,47 +754,47 @@ function renderMoney(){
 let stockOpen = {};
 let distOpen = false;
 let repDistOpen = false;
+function stockItemRow(it, showCat){
+  const low = it.min_qty != null && (Number(it.qty) || 0) <= (Number(it.min_qty) || 0);
+  return '<div class="item"><div class="nm"><div class="t">' + esc(it.name) + "</div>" +
+    '<div class="u">' + esc(it.unit || "") + (showCat ? " · " + esc(it.category || "أخرى") : "") + "</div>" + (low ? '<span class="badge">قرب يخلص</span>' : "") + "</div>" +
+    '<button class="icon-btn cart' + (it.in_cart ? " on" : "") + '" data-cart="' + it.id + '" title="سلة التسوق">🛒</button>' +
+    '<button class="icon-btn" data-del-item="' + it.id + '" title="حذف">🗑</button>' +
+    '<div class="stepper"><button data-step="' + it.id + '|-1">−</button><div class="q">' + fmt(it.qty) + "<small>" + esc(it.unit || "") + '</small></div><button data-step="' + it.id + '|1">+</button></div></div>';
+}
 function renderStock(){
   const q = stockSearch.trim();
-  const visible = items.filter((it) => !q || it.name.indexOf(q) > -1);
   const cartCount = items.filter((it) => it.in_cart).length;
   let h = '<input class="search" id="stock_search" type="search" placeholder="دوّر على صنف…" value="' + esc(stockSearch) + '">' +
     '<button class="cartbar" id="b_cart">🧺 سلة التسوق' + (cartCount ? " — " + cartCount + " صنف" : "") + "</button>";
-  let any = false;
-  allCategories().forEach((cat) => {
-    const list = visible.filter((it) => (it.category || "أخرى") === cat);
-    if (q && !list.length) return;
-    any = true;
-    const open = q ? true : !!stockOpen[cat];
-    h += '<div class="acc' + (open ? " open" : "") + '">';
-    h += '<button class="acc-head" data-acc="' + esc(cat) + '"><span>' + esc(cat) + (list.length ? ' <small>(' + list.length + ')</small>' : '') + '</span><span class="acc-arrow">' + (open ? "▾" : "◂") + "</span></button>";
-    if (open){
-      h += '<div class="acc-body">';
-      if (!list.length) h += '<div class="empty-line">فاضي</div>';
-      list.forEach((it) => {
-        const low = it.min_qty != null && (Number(it.qty) || 0) <= (Number(it.min_qty) || 0);
-        h += '<div class="item"><div class="nm"><div class="t">' + esc(it.name) + "</div>" +
-          '<div class="u">' + esc(it.unit || "") + "</div>" + (low ? '<span class="badge">قرب يخلص</span>' : "") + "</div>" +
-          '<button class="icon-btn cart' + (it.in_cart ? " on" : "") + '" data-cart="' + it.id + '" title="سلة التسوق">🛒</button>' +
-          '<button class="icon-btn" data-del-item="' + it.id + '" title="حذف">🗑</button>' +
-          '<div class="stepper"><button data-step="' + it.id + '|-1">−</button><div class="q">' + fmt(it.qty) + "<small>" + esc(it.unit || "") + '</small></div><button data-step="' + it.id + '|1">+</button></div></div>';
-      });
-      h += '<button class="mini-add" data-add-cat="' + esc(cat) + '">+ ضيف صنف هنا</button>';
-      h += "</div>";
-    }
-    h += "</div>";
-  });
-  if (!any) h += '<div class="card empty">مفيش صنف بالاسم ده</div>';
+  if (q){
+    const list = items.filter((it) => it.name.indexOf(q) > -1);
+    if (!list.length) h += '<div class="card empty">مفيش صنف بالاسم ده</div>';
+    list.forEach((it) => { h += stockItemRow(it, true); });
+  } else if (stockView){
+    const list = items.filter((it) => (it.category || "أخرى") === stockView);
+    h += '<button class="backbar" id="b_stock_back">‹ رجوع لأقسام الخزين</button>';
+    h += '<div class="sec-title">' + esc(stockView) + "</div>";
+    if (!list.length) h += '<div class="card empty">فاضي</div>';
+    list.forEach((it) => { h += stockItemRow(it, false); });
+    h += '<button class="mini-add" data-add-cat="' + esc(stockView) + '">+ ضيف صنف هنا</button>';
+  } else {
+    stockCategories().forEach((cat) => {
+      const count = items.filter((it) => (it.category || "أخرى") === cat).length;
+      h += '<div class="acc"><button class="acc-head" data-acc="' + esc(cat) + '"><span>' + esc(cat) + (count ? ' <small>(' + count + ')</small>' : '') + '</span><span class="acc-arrow">◂</span></button></div>';
+    });
+  }
   h += '<button class="add-fab" id="b_item">+ صنف جديد</button>';
   $("#page-stock").innerHTML = h;
   const si = $("#stock_search");
   si.addEventListener("input", () => { stockSearch = si.value; renderStock(); const n = $("#stock_search"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); });
-  $("#b_item").addEventListener("click", () => sheetItem());
+  $("#b_item").addEventListener("click", () => sheetItem(stockView || undefined));
   $("#b_cart").addEventListener("click", sheetCart);
+  const bb = $("#b_stock_back");
+  if (bb) bb.addEventListener("click", () => { stockView = null; renderStock(); });
   document.querySelectorAll("[data-cart]").forEach((b) => b.addEventListener("click", () => toggleCart(b.getAttribute("data-cart"))));
   document.querySelectorAll("[data-acc]").forEach((b) => b.addEventListener("click", () => {
-    const cat = b.getAttribute("data-acc");
-    stockOpen[cat] = !stockOpen[cat];
+    stockView = b.getAttribute("data-acc");
     renderStock();
   }));
   document.querySelectorAll("[data-add-cat]").forEach((b) => b.addEventListener("click", () => sheetItem(b.getAttribute("data-add-cat"))));
