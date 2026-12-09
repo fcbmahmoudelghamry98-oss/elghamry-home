@@ -225,14 +225,12 @@ nav button.on{color:var(--gold)}
     <section class="tabpage" id="page-money"></section>
     <section class="tabpage" id="page-stock"></section>
     <section class="tabpage" id="page-reports"></section>
-    <section class="tabpage" id="page-savings"></section>
     <section class="tabpage" id="page-plan"></section>
   </main>
   <nav id="tabbar">
     <button data-tab="money" class="on"><span class="ni">💰</span>مصروف البيت</button>
     <button data-tab="stock"><span class="ni">🧺</span>الخزين</button>
     <button data-tab="reports"><span class="ni">📊</span>التقارير</button>
-    <button data-tab="savings"><span class="ni">🪙</span>المدخرات</button>
     <button data-tab="plan"><span class="ni">🧮</span>حساباتي</button>
   </nav>
 </div>
@@ -352,7 +350,8 @@ function fmtDayAr(iso){ try { return new Intl.DateTimeFormat("ar-EG",{day:"numer
 function toast(msg){ const t = $("#toast"); t.textContent = msg; t.style.display = "block"; setTimeout(()=>{ t.style.display = "none"; }, 2200); }
 
 /* ================= state ================= */
-let session = null, entries = [], items = [], events = [], notes = [], cats = [], savings = [], plan = [], assets = [], outbox = [];
+let session = null, entries = [], items = [], events = [], notes = [], cats = [], savings = [], plan = [], assets = [], settings = {}, outbox = [];
+let planUnlocked = false;
 let currentTab = "money";
 let repType = "month", repCursor = todayISO();
 let stockSearch = "";
@@ -364,11 +363,11 @@ let signupMode = false;
 
 function loadLocal(){
   try { session = JSON.parse(localStorage.getItem(LS_SESSION) || "null"); } catch(e){ session = null; }
-  try { const c = JSON.parse(localStorage.getItem(LS_CACHE) || "{}"); entries = c.entries || []; items = c.items || []; events = c.events || []; notes = c.notes || []; cats = c.cats || []; savings = c.savings || []; plan = c.plan || []; assets = c.assets || []; } catch(e){ entries = []; items = []; events = []; notes = []; cats = []; savings = []; plan = []; assets = []; }
+  try { const c = JSON.parse(localStorage.getItem(LS_CACHE) || "{}"); entries = c.entries || []; items = c.items || []; events = c.events || []; notes = c.notes || []; cats = c.cats || []; savings = c.savings || []; plan = c.plan || []; assets = c.assets || []; settings = c.settings || {}; } catch(e){ entries = []; items = []; events = []; notes = []; cats = []; savings = []; plan = []; assets = []; settings = {}; }
   try { outbox = JSON.parse(localStorage.getItem(LS_OUTBOX) || "[]"); } catch(e){ outbox = []; }
 }
 function saveLocal(){
-  localStorage.setItem(LS_CACHE, JSON.stringify({entries, items, events, notes, cats, savings, plan, assets}));
+  localStorage.setItem(LS_CACHE, JSON.stringify({entries, items, events, notes, cats, savings, plan, assets, settings}));
   localStorage.setItem(LS_OUTBOX, JSON.stringify(outbox));
   if (session) localStorage.setItem(LS_SESSION, JSON.stringify(session)); else localStorage.removeItem(LS_SESSION);
   renderSyncBar();
@@ -430,6 +429,7 @@ async function pullAll(){
     try { const rs = await api("home_savings?select=*&order=entry_date.asc,created_at.asc"); if (rs.ok) savings = await rs.json(); } catch(e){}
     try { const rp = await api("home_plan?select=*&order=created_at.asc"); if (rp.ok) plan = await rp.json(); } catch(e){}
     try { const ra = await api("home_assets?select=*&order=created_at.asc"); if (ra.ok) assets = await ra.json(); } catch(e){}
+    try { const rst = await api("home_settings?select=*"); if (rst.ok){ settings = {}; (await rst.json()).forEach((r) => { settings[r.key] = r.value; }); } } catch(e){}
     saveLocal(); return true;
   } catch(e){ return false; }
 }
@@ -442,7 +442,11 @@ async function syncOutbox(){
     const op = outbox[0];
     try {
       let res;
-      if (op.kind === "insert") res = await api(op.table, {method:"POST", body: op.row, prefer:"return=minimal"});
+      if (op.kind === "setting"){
+        if (op.value == null) res = await api("home_settings?key=eq." + encodeURIComponent(op.key), {method:"DELETE"});
+        else res = await api("home_settings?on_conflict=key", {method:"POST", body:{ key: op.key, value: op.value, updated_at: new Date().toISOString() }, prefer:"resolution=merge-duplicates,return=minimal"});
+      }
+      else if (op.kind === "insert") res = await api(op.table, {method:"POST", body: op.row, prefer:"return=minimal"});
       else if (op.kind === "update") res = await api(op.table + "?id=eq." + op.id, {method:"PATCH", body: op.patch});
       else if (op.kind === "delete") res = await api(op.table + "?id=eq." + op.id, {method:"DELETE"});
       if (!res.ok && res.status !== 409) break; // وقّف وحاول بعدين
@@ -588,6 +592,53 @@ function deleteAsset(id){
   outbox = outbox.filter((o) => !(o.kind === "insert" && o.row && o.row.id === id));
   queueOp({kind:"delete", table:"home_assets", id: id});
   saveLocal(); render();
+}
+/* ---- حساباتي PIN lock ---- */
+async function sha256(str){
+  try {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  } catch(e){
+    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (let i = 0; i < str.length; i++){ const ch = str.charCodeAt(i); h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677); }
+    return "fb" + (h1 >>> 0).toString(16) + (h2 >>> 0).toString(16);
+  }
+}
+function setSetting(key, value){
+  if (value == null) delete settings[key]; else settings[key] = value;
+  queueOp({kind:"setting", key: key, value: value});
+  saveLocal(); render();
+}
+function sheetPin(mode){
+  const has = !!settings["plan_pin"];
+  const titles = { set: "🔒 حط باسورد على حساباتي", unlock: "🔒 حساباتي مقفولة", change: "🔒 تغيير الباسورد", disable: "إلغاء الباسورد" };
+  let fields = "";
+  if (mode === "unlock" || mode === "disable")
+    fields = '<div class="f"><label>الباسورد الحالي</label><input type="password" id="p_cur" inputmode="numeric" maxlength="6" style="text-align:center; font-size:22px; letter-spacing:6px"></div>';
+  else if (mode === "change")
+    fields = '<div class="f"><label>الباسورد الحالي</label><input type="password" id="p_cur" inputmode="numeric" maxlength="6" style="text-align:center; font-size:22px; letter-spacing:6px"></div>' +
+      '<div class="f"><label>الباسورد الجديد (٤ لـ ٦ أرقام)</label><input type="password" id="p_new" inputmode="numeric" maxlength="6" style="text-align:center; font-size:22px; letter-spacing:6px"></div>' +
+      '<div class="f"><label>أكّد الباسورد الجديد</label><input type="password" id="p_new2" inputmode="numeric" maxlength="6" style="text-align:center; font-size:22px; letter-spacing:6px"></div>';
+  else
+    fields = '<div class="f"><label>الباسورد (٤ لـ ٦ أرقام)</label><input type="password" id="p_new" inputmode="numeric" maxlength="6" style="text-align:center; font-size:22px; letter-spacing:6px"></div>' +
+      '<div class="f"><label>أكّد الباسورد</label><input type="password" id="p_new2" inputmode="numeric" maxlength="6" style="text-align:center; font-size:22px; letter-spacing:6px"></div>';
+  openSheet("<h3>" + titles[mode] + "</h3>" + fields +
+    '<button class="save" id="f_save">' + (mode === "unlock" ? "افتح" : "حفظ") + '</button><button class="cancel" onclick="closeSheet()">إلغاء</button>');
+  $("#f_save").addEventListener("click", async () => {
+    const cur = $("#p_cur") ? $("#p_cur").value.trim() : "";
+    if ((mode === "unlock" || mode === "change" || mode === "disable") && has){
+      if ((await sha256(cur)) !== settings["plan_pin"]){ toast("الباسورد مش صح"); return; }
+    }
+    if (mode === "unlock"){ planUnlocked = true; closeSheet(); render(); return; }
+    if (mode === "disable"){ setSetting("plan_pin", null); planUnlocked = false; closeSheet(); toast("اتلغى الباسورد"); return; }
+    const nw = $("#p_new").value.trim(), nw2 = $("#p_new2").value.trim();
+    if (!/^\d{4,6}$/.test(nw)){ toast("الباسورد لازم ٤ لـ ٦ أرقام"); return; }
+    if (nw !== nw2){ toast("الباسوردين مش زي بعض"); return; }
+    setSetting("plan_pin", await sha256(nw));
+    planUnlocked = true;
+    closeSheet(); toast(mode === "set" ? "اتحط الباسورد 🔒" : "اتغيّر الباسورد 🔒");
+  });
+  setTimeout(() => { const f = $("#p_cur") || $("#p_new"); if (f) f.focus(); }, 60);
 }
 function addItem(data){
   const row = { id: uid(), name: data.name, category: data.category, qty: Number(data.qty) || 0, unit: data.unit, min_qty: data.min_qty === "" || data.min_qty == null ? null : Number(data.min_qty), note: data.note || null, in_cart: false, created_at: new Date().toISOString() };
@@ -1022,9 +1073,11 @@ function renderStock(){
 
 /* ================= render: savings ================= */
 function renderSavings(){
+  const box = $("#savings-box");
+  if (!box) return;
   let sin = 0, sout = 0;
   savings.forEach((s) => { if (s.type === "in") sin += Number(s.amount) || 0; else sout += Number(s.amount) || 0; });
-  let h = '<div class="hero"><div class="lbl">إجمالي المدخرات</div><div class="bal">' + fmt(sin - sout) + ' <small>جنيه</small></div>' +
+  let h = '<div class="sec-title">🪙 المدخرات</div><div class="hero"><div class="lbl">إجمالي المدخرات النقدية</div><div class="bal">' + fmt(sin - sout) + ' <small>جنيه</small></div>' +
     '<div class="rowline"><div style="flex:1"><span>إجمالي اللي اتحوش:</span> <b>' + fmt(sin) + "</b></div>" +
     '<div style="flex:1"><span>إجمالي اللي اتسحب:</span> <b>' + fmt(sout) + "</b></div></div></div>";
   h += '<div class="actions"><button class="btn btn-gold" id="b_sav_in">+ أضف للمدخرات</button><button class="btn btn-terra" id="b_sav_out">− اسحب من المدخرات</button></div>';
@@ -1061,7 +1114,7 @@ function renderSavings(){
   });
   if (anyValue) h += '<div class="day-head">إجمالي قيم الأصول التقريبية: ' + fmt(assetsValue) + ' جنيه — وكل المدخرات (نقدية + أصول): ' + fmt((sin - sout) + assetsValue) + " جنيه</div>";
   h += '<button class="mini-add" id="b_asset">+ ضيف أصل (دهب، عملة، أي حاجة)</button>';
-  $("#page-savings").innerHTML = h;
+  box.innerHTML = h;
   $("#b_sav_in").addEventListener("click", () => sheetSaving("in"));
   $("#b_sav_out").addEventListener("click", () => sheetSaving("out"));
   document.querySelectorAll("[data-del-saving]").forEach((b) => b.addEventListener("click", async () => {
@@ -1143,6 +1196,14 @@ function planLabelOptions(kind, selected){
   return out + '<option value="__other__">+ اكتب بند بنفسك…</option>';
 }
 function renderPlan(){
+  if (settings["plan_pin"] && !planUnlocked){
+    $("#page-plan").innerHTML = '<div class="card" style="text-align:center; padding:34px 18px"><div style="font-size:44px">🔒</div>' +
+      '<div style="font-weight:900; font-size:18px; margin:10px 0 4px">حساباتي مقفولة</div>' +
+      '<div style="color:var(--muted); font-size:13.5px">ادخل الباسورد عشان تشوف الدخل والتوزيعات والمدخرات</div>' +
+      '<button class="btn btn-gold" id="b_unlock" style="margin-top:16px">ادخل الباسورد</button></div>';
+    $("#b_unlock").addEventListener("click", () => sheetPin("unlock"));
+    return;
+  }
   let mLabel = planMonth;
   try { mLabel = new Intl.DateTimeFormat("ar-EG", {month:"long", year:"numeric"}).format(new Date(planMonth + "-01T00:00:00")); } catch(e){}
   const rows = plan.filter((p) => p.month === planMonth);
@@ -1179,7 +1240,7 @@ function renderPlan(){
       let cash = 0;
       savings.forEach((s) => { cash += s.type === "in" ? (Number(s.amount) || 0) : -(Number(s.amount) || 0); });
       const av = assets.reduce((s, a) => s + (Number(a.value) || 0), 0);
-      h += '<div class="inbox" data-goto="savings"><div class="l">مدخرات</div><div class="v">' + fmt(cash + av) + '</div><div class="l">دوس يفتح المدخرات ←</div></div>';
+      h += '<div class="inbox" data-goto="savings"><div class="l">مدخرات</div><div class="v">' + fmt(cash + av) + '</div><div class="l">المدخرات تحت ↓</div></div>';
       return;
     }
     const row = outs.find((p) => f.aliases.indexOf(p.label) >= 0);
@@ -1192,7 +1253,13 @@ function renderPlan(){
   h += '<button class="mini-add" id="b_pout">+ ضيف توزيع تاني</button>';
   if (!rows.length && plan.some((p) => p.month === shiftMonthStr(planMonth, -1)))
     h += '<button class="mini-add" id="b_pcopy">⧉ انسخ بنود الشهر اللي فات بنفس المبالغ</button>';
+  if (settings["plan_pin"]) h += '<div style="display:flex; gap:8px; margin-top:14px"><button class="mini-add" id="b_pin_change" style="flex:1">🔒 تغيير الباسورد</button><button class="mini-add" id="b_pin_off" style="flex:1">إلغاء الباسورد</button></div>';
+  else h += '<button class="mini-add" id="b_pin_set" style="margin-top:14px">🔒 حط باسورد على حساباتي</button>';
+  h += '<div id="savings-box" style="margin-top:20px"></div>';
   $("#page-plan").innerHTML = h;
+  const bps = $("#b_pin_set"); if (bps) bps.addEventListener("click", () => sheetPin("set"));
+  const bpc = $("#b_pin_change"); if (bpc) bpc.addEventListener("click", () => sheetPin("change"));
+  const bpo = $("#b_pin_off"); if (bpo) bpo.addEventListener("click", () => sheetPin("disable"));
   $("#plan_prev").addEventListener("click", () => { planMonth = shiftMonthStr(planMonth, -1); render(); });
   $("#plan_next").addEventListener("click", () => { planMonth = shiftMonthStr(planMonth, 1); render(); });
   $("#b_pin").addEventListener("click", () => sheetPlan("in"));
@@ -1208,7 +1275,8 @@ function renderPlan(){
     sheetPlan("out", row ? row.id : null, f.label);
   }));
   document.querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("click", () => {
-    currentTab = b.getAttribute("data-goto"); render(); window.scrollTo(0, 0);
+    const el = document.getElementById("savings-box");
+    if (el) el.scrollIntoView({behavior: "smooth"});
   }));
   const bc = $("#b_pcopy");
   if (bc) bc.addEventListener("click", copyPrevPlan);
@@ -1311,8 +1379,9 @@ function renderReports(){
 /* ================= shell ================= */
 function render(){
   if (!session) return;
-  renderMoney(); renderStock(); renderSavings(); renderReports(); renderPlan();
+  renderMoney(); renderStock(); renderReports(); renderPlan(); renderSavings();
   document.querySelectorAll(".tabpage").forEach((p) => p.classList.remove("active"));
+  if (!$("#page-" + currentTab)) currentTab = "money";
   $("#page-" + currentTab).classList.add("active");
   document.querySelectorAll("#tabbar button").forEach((b) => b.classList.toggle("on", b.getAttribute("data-tab") === currentTab));
   renderSyncBar();
