@@ -259,7 +259,55 @@ function categoryOptions(selected){
 }
 const STOCK_EXCLUDED = ["مناسبات","هدايا","خروجات","ملابس"];
 function stockCategories(){
-  return allCategories().filter((c) => STOCK_EXCLUDED.indexOf(c) === -1);
+  let list;
+  if (cats.length) list = cats.map((c) => c.name);
+  else list = DEFAULT_CATEGORIES.filter((c) => STOCK_EXCLUDED.indexOf(c) === -1);
+  items.forEach((it) => { const c = it.category || "أخرى"; if (list.indexOf(c) === -1 && STOCK_EXCLUDED.indexOf(c) === -1) list.push(c); });
+  return list;
+}
+function ensureCategoryRow(name){
+  if (!name || STOCK_EXCLUDED.indexOf(name) > -1) return;
+  if (cats.length){
+    if (!cats.some((c) => c.name === name)){
+      const row = { id: uid(), name: name, created_at: new Date().toISOString() };
+      cats.push(row); queueOp({kind:"insert", table:"home_categories", row: row});
+    }
+  } else if (DEFAULT_CATEGORIES.indexOf(name) === -1){
+    stockCategories().concat([name]).forEach((n) => {
+      const row = { id: uid(), name: n, created_at: new Date().toISOString() };
+      cats.push(row); queueOp({kind:"insert", table:"home_categories", row: row});
+    });
+  }
+  saveLocal();
+}
+function addStockCategory(name){
+  name = (name || "").trim();
+  if (!name){ toast("اكتب اسم القسم"); return; }
+  if (stockCategories().indexOf(name) > -1){ toast("القسم ده موجود أصلًا"); return; }
+  if (!cats.length){
+    stockCategories().concat([name]).forEach((n) => {
+      const row = { id: uid(), name: n, created_at: new Date().toISOString() };
+      cats.push(row); queueOp({kind:"insert", table:"home_categories", row: row});
+    });
+  } else {
+    const row = { id: uid(), name: name, created_at: new Date().toISOString() };
+    cats.push(row); queueOp({kind:"insert", table:"home_categories", row: row});
+  }
+  saveLocal(); render();
+}
+function deleteStockCategory(name){
+  if (items.some((it) => (it.category || "أخرى") === name)){ toast("القسم ده فيه أصناف — امسح الأصناف اللي فيه الأول"); return; }
+  if (!cats.length){
+    stockCategories().filter((n) => n !== name).forEach((n) => {
+      const row = { id: uid(), name: n, created_at: new Date().toISOString() };
+      cats.push(row); queueOp({kind:"insert", table:"home_categories", row: row});
+    });
+  } else {
+    const row = cats.find((c) => c.name === name);
+    if (row){ cats = cats.filter((c) => c.id !== row.id); queueOp({kind:"delete", table:"home_categories", id: row.id}); }
+  }
+  if (stockView === name) stockView = null;
+  saveLocal(); render();
 }
 function stockCategoryOptions(selected){
   return optionsHtml(stockCategories(), selected) + '<option value="__other__">+ أضف بند جديد بنفسك…</option>';
@@ -297,7 +345,7 @@ function fmtDayAr(iso){ try { return new Intl.DateTimeFormat("ar-EG",{day:"numer
 function toast(msg){ const t = $("#toast"); t.textContent = msg; t.style.display = "block"; setTimeout(()=>{ t.style.display = "none"; }, 2200); }
 
 /* ================= state ================= */
-let session = null, entries = [], items = [], events = [], notes = [], outbox = [];
+let session = null, entries = [], items = [], events = [], notes = [], cats = [], outbox = [];
 let currentTab = "money";
 let repType = "month", repCursor = todayISO();
 let stockSearch = "";
@@ -307,11 +355,11 @@ let signupMode = false;
 
 function loadLocal(){
   try { session = JSON.parse(localStorage.getItem(LS_SESSION) || "null"); } catch(e){ session = null; }
-  try { const c = JSON.parse(localStorage.getItem(LS_CACHE) || "{}"); entries = c.entries || []; items = c.items || []; events = c.events || []; notes = c.notes || []; } catch(e){ entries = []; items = []; events = []; notes = []; }
+  try { const c = JSON.parse(localStorage.getItem(LS_CACHE) || "{}"); entries = c.entries || []; items = c.items || []; events = c.events || []; notes = c.notes || []; cats = c.cats || []; } catch(e){ entries = []; items = []; events = []; notes = []; cats = []; }
   try { outbox = JSON.parse(localStorage.getItem(LS_OUTBOX) || "[]"); } catch(e){ outbox = []; }
 }
 function saveLocal(){
-  localStorage.setItem(LS_CACHE, JSON.stringify({entries, items, events, notes}));
+  localStorage.setItem(LS_CACHE, JSON.stringify({entries, items, events, notes, cats}));
   localStorage.setItem(LS_OUTBOX, JSON.stringify(outbox));
   if (session) localStorage.setItem(LS_SESSION, JSON.stringify(session)); else localStorage.removeItem(LS_SESSION);
   renderSyncBar();
@@ -369,6 +417,7 @@ async function pullAll(){
     if (!re.ok || !ri.ok || !rv.ok) return false;
     entries = await re.json(); items = await ri.json(); events = await rv.json();
     try { const rn = await api("home_notes?select=*&order=created_at.asc"); if (rn.ok) notes = await rn.json(); } catch(e){}
+    try { const rc = await api("home_categories?select=*&order=created_at.asc"); if (rc.ok) cats = await rc.json(); } catch(e){}
     saveLocal(); return true;
   } catch(e){ return false; }
 }
@@ -427,6 +476,7 @@ function addItem(data){
   const row = { id: uid(), name: data.name, category: data.category, qty: Number(data.qty) || 0, unit: data.unit, min_qty: data.min_qty === "" || data.min_qty == null ? null : Number(data.min_qty), in_cart: false, created_at: new Date().toISOString() };
   items.push(row);
   queueOp({kind:"insert", table:"home_items", row: row});
+  ensureCategoryRow(data.category);
   saveLocal(); render();
 }
 function setItemQty(id, qty){
@@ -556,6 +606,21 @@ function sheetNote(){
     closeSheet(); toast("اتسجّلت النوتة ✓");
   });
   setTimeout(() => $("#f_ntext").focus(), 60);
+}
+
+function sheetCategory(){
+  openSheet(
+    "<h3>+ قسم جديد في الخزين</h3>" +
+    '<div class="f"><label>اسم القسم</label><input type="text" id="f_catname" placeholder="مثال: فاكهة"></div>' +
+    '<button class="save" id="f_save">حفظ</button><button class="cancel" onclick="closeSheet()">إلغاء</button>'
+  );
+  $("#f_save").addEventListener("click", () => {
+    const name = $("#f_catname").value.trim();
+    if (!name){ toast("اكتب اسم القسم"); return; }
+    addStockCategory(name);
+    closeSheet(); toast("اتضاف القسم ✓");
+  });
+  setTimeout(() => $("#f_catname").focus(), 60);
 }
 
 function sheetExpense(){
@@ -781,8 +846,10 @@ function renderStock(){
   } else {
     stockCategories().forEach((cat) => {
       const count = items.filter((it) => (it.category || "أخرى") === cat).length;
-      h += '<div class="acc"><button class="acc-head" data-acc="' + esc(cat) + '"><span>' + esc(cat) + (count ? ' <small>(' + count + ')</small>' : '') + '</span><span class="acc-arrow">◂</span></button></div>';
+      h += '<div class="acc" style="display:flex; align-items:center"><button class="acc-head" style="flex:1" data-acc="' + esc(cat) + '"><span>' + esc(cat) + (count ? ' <small>(' + count + ')</small>' : '') + '</span><span class="acc-arrow">◂</span></button>' +
+        '<button class="icon-btn" data-del-cat="' + esc(cat) + '" title="حذف القسم">🗑</button></div>';
     });
+    h += '<button class="mini-add" id="b_cat">+ ضيف قسم جديد</button>';
   }
   h += '<button class="add-fab" id="b_item">+ صنف جديد</button>';
   $("#page-stock").innerHTML = h;
@@ -796,6 +863,12 @@ function renderStock(){
   document.querySelectorAll("[data-acc]").forEach((b) => b.addEventListener("click", () => {
     stockView = b.getAttribute("data-acc");
     renderStock();
+  }));
+  const bc = $("#b_cat");
+  if (bc) bc.addEventListener("click", () => sheetCategory());
+  document.querySelectorAll("[data-del-cat]").forEach((b) => b.addEventListener("click", async () => {
+    const cat = b.getAttribute("data-del-cat");
+    if (await confirmDialog("تحذف قسم «" + cat + "» من الخزين نهائي؟")) { deleteStockCategory(cat); toast("اتحذف القسم"); }
   }));
   document.querySelectorAll("[data-add-cat]").forEach((b) => b.addEventListener("click", () => sheetItem(b.getAttribute("data-add-cat"))));
   document.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => {
