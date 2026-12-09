@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#241A12"/>
+  <path d="M256 108 L420 252 L384 252 L384 404 L292 404 L292 316 L220 316 L220 404 L128 404 L128 252 L92 252 Z" fill="#D9A62E"/>
+  <circle cx="256" cy="392" r="0" fill="#F7F2E7"/>
+  <text x="256" y="240" font-size="72" text-anchor="middle" fill="#F7F2E7" font-family="sans-serif" font-weight="bold">البيت</text>
+</svg>

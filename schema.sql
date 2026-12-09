@@ -1,0 +1,50 @@
+-- نظام البيت — جداول قاعدة البيانات (Supabase / Postgres)
+-- شغّل الملف ده في SQL Editor بتاع مشروع Supabase الخاص بنظام البيت
+
+create table if not exists public.home_entries (
+  id uuid primary key default gen_random_uuid(),
+  type text not null check (type in ('in','out')),
+  amount numeric not null default 0,
+  category text,
+  note text,
+  entry_date date not null default current_date,
+  created_at timestamptz not null default now(),
+  created_by uuid
+);
+
+create table if not exists public.home_items (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  category text,
+  qty numeric not null default 0,
+  unit text,
+  min_qty numeric,
+  in_cart boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.home_events (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  event_date date not null,
+  repeat text not null default 'none' check (repeat in ('none','monthly','yearly')),
+  alert_days int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+alter table public.home_entries enable row level security;
+alter table public.home_items   enable row level security;
+alter table public.home_events  enable row level security;
+
+-- بيانات البيت مشتركة: أي مستخدم مسجّل دخول يقدر يشوف ويعدّل كل حاجة
+drop policy if exists "home shared access" on public.home_entries;
+create policy "home shared access" on public.home_entries
+  for all to authenticated using (true) with check (true);
+
+drop policy if exists "home shared access" on public.home_items;
+create policy "home shared access" on public.home_items
+  for all to authenticated using (true) with check (true);
+
+drop policy if exists "home shared access" on public.home_events;
+create policy "home shared access" on public.home_events
+  for all to authenticated using (true) with check (true);
