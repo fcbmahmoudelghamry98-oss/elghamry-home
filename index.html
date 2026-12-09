@@ -227,7 +227,7 @@ nav button.on{color:var(--gold)}
     <button data-tab="money" class="on"><span class="ni">💰</span>مصروف البيت</button>
     <button data-tab="stock"><span class="ni">🧺</span>الخزين</button>
     <button data-tab="reports"><span class="ni">📊</span>التقارير</button>
-    <button data-tab="savings"><span class="ni">🐷</span>المدخرات</button>
+    <button data-tab="savings"><span class="ni">🪙</span>المدخرات</button>
   </nav>
 </div>
 
@@ -956,7 +956,7 @@ function renderSavings(){
 function sheetSaving(type){
   const isIn = type === "in";
   openSheet(
-    "<h3>" + (isIn ? "🐷 أضف للمدخرات" : "− اسحب من المدخرات") + "</h3>" +
+    "<h3>" + (isIn ? "🪙 أضف للمدخرات" : "− اسحب من المدخرات") + "</h3>" +
     '<div class="f"><label>المبلغ (جنيه)</label><input type="number" id="f_amount" inputmode="decimal" min="0" step="any"></div>' +
     '<div class="f"><label>التاريخ</label><input type="date" id="f_date" value="' + todayISO() + '"></div>' +
     '<div class="f"><label>ملحوظة (اختياري)</label><input type="text" id="f_note"></div>' +
