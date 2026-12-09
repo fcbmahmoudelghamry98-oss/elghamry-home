@@ -351,6 +351,7 @@ let repType = "month", repCursor = todayISO();
 let stockSearch = "";
 let stockView = null;
 let noteMonth = todayISO().slice(0, 7);
+let notesOpen = false;
 let signupMode = false;
 
 function loadLocal(){
@@ -756,22 +757,26 @@ function renderMoney(){
        '<div style="flex:1"><span>إجمالي المصاريف:</span> <b>' + fmt(t.tout) + "</b></div></div></div>";
   h += '<div class="actions"><button class="btn btn-gold" id="b_in">+ أضف للمصروف</button><button class="btn btn-terra" id="b_out">− سجّل مصروف</button></div>';
 
-  const mNotes = notes.filter((n) => n.month === noteMonth);
-  const mExpected = mNotes.reduce((s, n) => s + (Number(n.amount) || 0), 0);
-  let mLabel = noteMonth;
-  try { mLabel = new Intl.DateTimeFormat("ar-EG", {month:"long", year:"numeric"}).format(new Date(noteMonth + "-01T00:00:00")); } catch(e){}
-  h += '<div class="sec-title">📝 نوتة الشهر — حساباتك الجاية</div>';
-  h += '<div class="period-nav"><button id="note_prev">‹</button><div class="pl">' + esc(mLabel) + '</div><button id="note_next">›</button></div>';
-  if (!mNotes.length) h += '<div class="card empty">مفيش نوتات للشهر ده — لو فيه مصروف جاي اكتبه هنا عشان تعمله حسابه من أول الشهر</div>';
-  mNotes.forEach((n) => {
-    const meta = [];
-    if (n.category) meta.push("البند: " + n.category);
-    if (n.amount != null && Number(n.amount) > 0) meta.push("متوقع: " + fmt(n.amount) + " جنيه");
-    h += '<div class="note-row"><div class="nt">' + esc(n.note) + (meta.length ? '<div class="nm">' + esc(meta.join(" · ")) + "</div>" : "") + "</div>" +
-      '<button class="icon-btn" data-del-note="' + n.id + '" title="حذف">🗑</button></div>';
-  });
-  if (mExpected > 0) h += '<div class="day-head">إجمالي المتوقع للشهر ده: ' + fmt(mExpected) + " جنيه</div>";
-  h += '<button class="mini-add" id="b_note">+ ضيف نوتة</button>';
+  const thisMonth = todayISO().slice(0, 7);
+  const thisCount = notes.filter((n) => n.month === thisMonth).length;
+  h += '<button class="dist-toggle" id="notes_toggle"><span class="sec-title">📝 ملاحظات الشهر ده' + (thisCount ? " — " + thisCount : "") + '</span><span class="acc-arrow">' + (notesOpen ? "▾" : "◂") + "</span></button>";
+  if (notesOpen){
+    const mNotes = notes.filter((n) => n.month === noteMonth);
+    const mExpected = mNotes.reduce((s, n) => s + (Number(n.amount) || 0), 0);
+    let mLabel = noteMonth;
+    try { mLabel = new Intl.DateTimeFormat("ar-EG", {month:"long", year:"numeric"}).format(new Date(noteMonth + "-01T00:00:00")); } catch(e){}
+    h += '<div class="period-nav"><button id="note_prev">‹</button><div class="pl">' + esc(mLabel) + '</div><button id="note_next">›</button></div>';
+    if (!mNotes.length) h += '<div class="card empty">مفيش ملاحظات للشهر ده</div>';
+    mNotes.forEach((n) => {
+      const meta = [];
+      if (n.category) meta.push("البند: " + n.category);
+      if (n.amount != null && Number(n.amount) > 0) meta.push("متوقع: " + fmt(n.amount) + " جنيه");
+      h += '<div class="note-row"><div class="nt">' + esc(n.note) + (meta.length ? '<div class="nm">' + esc(meta.join(" · ")) + "</div>" : "") + "</div>" +
+        '<button class="icon-btn" data-del-note="' + n.id + '" title="حذف">🗑</button></div>';
+    });
+    if (mExpected > 0) h += '<div class="day-head">إجمالي المتوقع للشهر ده: ' + fmt(mExpected) + " جنيه</div>";
+    h += '<button class="mini-add" id="b_note">+ ضيف نوتة</button>';
+  }
 
   const dist = categoryTotals(entries);
   if (dist.length){
@@ -804,9 +809,11 @@ function renderMoney(){
   $("#b_out").addEventListener("click", sheetExpense);
   const dt = $("#dist_toggle");
   if (dt) dt.addEventListener("click", () => { distOpen = !distOpen; renderMoney(); });
-  $("#note_prev").addEventListener("click", () => moveNoteMonth(-1));
-  $("#note_next").addEventListener("click", () => moveNoteMonth(1));
-  $("#b_note").addEventListener("click", () => sheetNote());
+  const ntg = $("#notes_toggle");
+  if (ntg) ntg.addEventListener("click", () => { notesOpen = !notesOpen; renderMoney(); });
+  const npv = $("#note_prev"); if (npv) npv.addEventListener("click", () => moveNoteMonth(-1));
+  const nnx = $("#note_next"); if (nnx) nnx.addEventListener("click", () => moveNoteMonth(1));
+  const bnt = $("#b_note"); if (bnt) bnt.addEventListener("click", () => sheetNote());
   document.querySelectorAll("[data-del-note]").forEach((b) => b.addEventListener("click", async () => {
     if (await confirmDialog("تحذف النوتة دي نهائي؟")) { deleteNote(b.getAttribute("data-del-note")); toast("اتحذفت النوتة"); }
   }));
