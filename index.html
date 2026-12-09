@@ -212,13 +212,24 @@ nav button.on{color:var(--gold)}
   <button class="linklike" id="togglesignup">معنديش حساب — إنشاء حساب جديد</button>
 </div>
 
+<div id="applock" style="display:none; max-width:420px; margin:10vh auto 0; padding:0 20px; text-align:center">
+  <div style="font-size:54px">🔒</div>
+  <h1 style="margin:8px 0">بيتي مقفول</h1>
+  <div class="sub">افتح بالبصمة عشان تدخل</div>
+  <button class="save" id="biounlock">👆 افتح بالبصمة</button>
+  <button class="linklike" id="biofallback">استخدم كلمة سر الحساب</button>
+</div>
+
 <div id="app" style="display:none">
   <header>
     <div>
       <div class="ttl">🏠 بيتي</div>
       <div class="who" id="whoami"></div>
     </div>
-    <button class="btn-ghost" id="logoutbtn">خروج</button>
+    <div style="display:flex; gap:6px">
+      <button class="btn-ghost" id="biobtn">🔒 البصمة</button>
+      <button class="btn-ghost" id="logoutbtn">خروج</button>
+    </div>
   </header>
   <div id="syncbar"></div>
   <main>
@@ -1345,6 +1356,7 @@ function render(){
 document.querySelectorAll("#tabbar button").forEach((b) => b.addEventListener("click", () => { currentTab = b.getAttribute("data-tab"); render(); window.scrollTo(0, 0); }));
 
 function enterApp(){
+  appUnlocked = true;
   $("#login").style.display = "none";
   $("#app").style.display = "block";
   $("#whoami").textContent = session && session.email ? session.email : "";
@@ -1380,10 +1392,82 @@ $("#loginbtn").addEventListener("click", async () => {
   }
 });
 
+/* ================= app lock (بصمة) ================= */
+const LS_BIO = "nzm_home_biolock";
+let appUnlocked = false, hiddenAt = 0;
+function bioSupported(){ return !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create); }
+function bioSaved(){ try { return JSON.parse(localStorage.getItem(LS_BIO) || "null"); } catch(e){ return null; } }
+function bioEnabled(){ return !!bioSaved(); }
+function b64buf(buf){ return btoa(String.fromCharCode.apply(null, new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+function unb64buf(s){ s = s.replace(/-/g, "+").replace(/_/g, "/"); const bin = atob(s); const arr = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i); return arr.buffer; }
+async function bioEnroll(){
+  const cred = await navigator.credentials.create({ publicKey: {
+    challenge: crypto.getRandomValues(new Uint8Array(32)),
+    rp: { name: "بيتي" },
+    user: { id: new TextEncoder().encode(session && session.user_id ? session.user_id : "user"), name: session && session.email ? session.email : "user", displayName: "مستخدم بيتي" },
+    pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+    authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required" },
+    timeout: 60000
+  }});
+  if (!cred) throw new Error("no credential");
+  localStorage.setItem(LS_BIO, JSON.stringify({ credId: b64buf(cred.rawId) }));
+}
+async function bioVerify(){
+  const saved = bioSaved();
+  if (!saved) return true;
+  const assertion = await navigator.credentials.get({ publicKey: {
+    challenge: crypto.getRandomValues(new Uint8Array(32)),
+    allowCredentials: [{ type: "public-key", id: unb64buf(saved.credId) }],
+    userVerification: "required",
+    timeout: 60000
+  }});
+  return !!assertion;
+}
+function showLock(){
+  appUnlocked = false;
+  $("#app").style.display = "none"; $("#login").style.display = "none";
+  $("#applock").style.display = "block";
+}
+$("#biounlock").addEventListener("click", async () => {
+  try {
+    if (await bioVerify()){ $("#applock").style.display = "none"; appUnlocked = true; enterApp(); }
+  } catch(e){ toast("البصمة ما اتقرتش — حاول تاني"); }
+});
+$("#biofallback").addEventListener("click", () => {
+  session = null; saveLocal();
+  $("#applock").style.display = "none"; $("#login").style.display = "block";
+});
+$("#biobtn").addEventListener("click", () => {
+  const on = bioEnabled();
+  openSheet("<h3>🔒 قفل التطبيق بالبصمة</h3>" +
+    '<div class="f" style="color:var(--muted); font-size:13.5px; line-height:1.9">' + (bioSupported()
+      ? (on ? "القفل مفعّل على الجهاز ده — التطبيق هيطلب بصمتك كل ما يفتح."
+            : "فعّل القفل والتطبيق هيطلب بصمتك (أو قفل الشاشة) كل ما يفتح على الجهاز ده.")
+      : "المتصفح ده مش بيدعم البصمة.") + "</div>" +
+    (bioSupported()
+      ? (on ? '<button class="save" id="bio_off">إلغاء القفل من الجهاز ده</button>'
+            : '<button class="save" id="bio_on">تفعيل القفل بالبصمة</button>')
+      : "") +
+    '<button class="cancel" onclick="closeSheet()">إغلاق</button>');
+  const bon = $("#bio_on");
+  if (bon) bon.addEventListener("click", async () => {
+    try { await bioEnroll(); closeSheet(); toast("اتفعّل قفل البصمة 🔒"); }
+    catch(e){ toast("ما اتفعّلش — اتأكد إن بصمتك متسجلة في الموبايل"); }
+  });
+  const boff = $("#bio_off");
+  if (boff) boff.addEventListener("click", () => { localStorage.removeItem(LS_BIO); closeSheet(); toast("اتلغى قفل البصمة من الجهاز ده"); });
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden){ hiddenAt = Date.now(); return; }
+  if (hiddenAt && Date.now() - hiddenAt > 60000 && session && bioEnabled() && appUnlocked) showLock();
+  hiddenAt = 0;
+});
+
 /* ================= init ================= */
 loadLocal();
 if (!SETUP_DONE){ $("#setupmsg").style.display = "block"; }
-else if (session){ enterApp(); }
+else if (session && bioEnabled()){ showLock(); }
+else if (session){ appUnlocked = true; enterApp(); }
 else { $("#login").style.display = "block"; }
 if ("serviceWorker" in navigator){ navigator.serviceWorker.register("sw.js").catch(() => {}); }
 </script>
