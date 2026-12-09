@@ -475,9 +475,18 @@ function deleteNote(id){
   saveLocal(); render();
 }
 function addItem(data){
-  const row = { id: uid(), name: data.name, category: data.category, qty: Number(data.qty) || 0, unit: data.unit, min_qty: data.min_qty === "" || data.min_qty == null ? null : Number(data.min_qty), in_cart: false, created_at: new Date().toISOString() };
+  const row = { id: uid(), name: data.name, category: data.category, qty: Number(data.qty) || 0, unit: data.unit, min_qty: data.min_qty === "" || data.min_qty == null ? null : Number(data.min_qty), note: data.note || null, in_cart: false, created_at: new Date().toISOString() };
   items.push(row);
   queueOp({kind:"insert", table:"home_items", row: row});
+  ensureCategoryRow(data.category);
+  saveLocal(); render();
+}
+function updateItem(id, data){
+  const it = items.find((x) => x.id === id); if (!it) return;
+  it.name = data.name; it.category = data.category; it.qty = Number(data.qty) || 0; it.unit = data.unit;
+  it.min_qty = data.min_qty === "" || data.min_qty == null ? null : Number(data.min_qty);
+  it.note = data.note || null;
+  queueOp({kind:"update", table:"home_items", id: id, patch:{ name: it.name, category: it.category, qty: it.qty, unit: it.unit, min_qty: it.min_qty, note: it.note }});
   ensureCategoryRow(data.category);
   saveLocal(); render();
 }
@@ -662,17 +671,19 @@ function sheetExpense(){
   setTimeout(() => $("#f_amount").focus(), 60);
 }
 
-function sheetItem(presetCat){
+function sheetItem(presetCat, editId){
+  const ed = editId ? items.find((x) => x.id === editId) : null;
   openSheet(
-    "<h3>+ صنف جديد في الخزين</h3>" +
-    '<div class="f"><label>اسم الصنف</label><input type="text" id="f_name"></div>' +
-    '<div class="f"><label>القسم</label><select id="f_cat">' + stockCategoryOptions(presetCat || "لحوم") + "</select></div>" +
+    "<h3>" + (ed ? "تعديل الصنف" : "+ صنف جديد في الخزين") + "</h3>" +
+    '<div class="f"><label>اسم الصنف</label><input type="text" id="f_name" value="' + (ed ? esc(ed.name) : "") + '"></div>' +
+    '<div class="f"><label>القسم</label><select id="f_cat">' + stockCategoryOptions(ed ? (ed.category || "لحوم") : (presetCat || "لحوم")) + "</select></div>" +
     '<div class="f" id="f_cat_other_box" style="display:none"><label>اكتب اسم القسم</label><input type="text" id="f_cat_other"></div>' +
     '<div class="frow">' +
-      '<div class="f"><label>الكمية</label><input type="number" id="f_qty" inputmode="decimal" min="0" step="any" value="0"></div>' +
-      '<div class="f"><label>الوحدة</label><select id="f_unit">' + optionsHtml(UNITS, "عدد") + "</select></div>" +
+      '<div class="f"><label>الكمية</label><input type="number" id="f_qty" inputmode="decimal" min="0" step="any" value="' + (ed ? (Number(ed.qty) || 0) : 0) + '"></div>' +
+      '<div class="f"><label>الوحدة</label><select id="f_unit">' + optionsHtml(UNITS, ed ? (ed.unit || "عدد") : "عدد") + "</select></div>" +
     "</div>" +
-    '<div class="f"><label>حد التنبيه «قرب يخلص» (اختياري)</label><input type="number" id="f_min" inputmode="decimal" min="0" step="any"></div>' +
+    '<div class="f"><label>ملحوظة (اختياري) — الأنواع اللي بتجيبوها</label><input type="text" id="f_note" value="' + (ed ? esc(ed.note || "") : "") + '"></div>' +
+    '<div class="f"><label>حد التنبيه «قرب يخلص» (اختياري)</label><input type="number" id="f_min" inputmode="decimal" min="0" step="any" value="' + (ed && ed.min_qty != null ? ed.min_qty : "") + '"></div>' +
     '<button class="save" id="f_save">حفظ</button><button class="cancel" onclick="closeSheet()">إلغاء</button>'
   );
   wireCategoryOther();
@@ -681,8 +692,9 @@ function sheetItem(presetCat){
     if (!name){ toast("اكتب اسم الصنف"); return; }
     const cat = resolveCategory();
     if (!cat){ toast("اكتب اسم القسم"); return; }
-    addItem({ name: name, category: cat, qty: $("#f_qty").value, unit: $("#f_unit").value, min_qty: $("#f_min").value });
-    closeSheet(); toast("اتضاف الصنف ✓");
+    const data = { name: name, category: cat, qty: $("#f_qty").value, unit: $("#f_unit").value, min_qty: $("#f_min").value, note: $("#f_note").value.trim() };
+    if (ed){ updateItem(ed.id, data); closeSheet(); toast("اتعدّل الصنف ✓"); }
+    else { addItem(data); closeSheet(); toast("اتضاف الصنف ✓"); }
   });
   setTimeout(() => $("#f_name").focus(), 60);
 }
@@ -829,8 +841,8 @@ let distOpen = false;
 let repDistOpen = false;
 function stockItemRow(it, showCat){
   const low = it.min_qty != null && (Number(it.qty) || 0) <= (Number(it.min_qty) || 0);
-  return '<div class="item"><div class="nm"><div class="t">' + esc(it.name) + "</div>" +
-    '<div class="u">' + esc(it.unit || "") + (showCat ? " · " + esc(it.category || "أخرى") : "") + "</div>" + (low ? '<span class="badge">قرب يخلص</span>' : "") + "</div>" +
+  return '<div class="item"><div class="nm" data-edit-item="' + it.id + '" style="cursor:pointer"><div class="t">' + esc(it.name) + "</div>" +
+    '<div class="u">' + esc(it.unit || "") + (showCat ? " · " + esc(it.category || "أخرى") : "") + "</div>" + (it.note ? '<div class="u">📝 ' + esc(it.note) + "</div>" : "") + (low ? '<span class="badge">قرب يخلص</span>' : "") + "</div>" +
     '<button class="icon-btn cart' + (it.in_cart ? " on" : "") + '" data-cart="' + it.id + '" title="سلة التسوق">🛒</button>' +
     '<button class="icon-btn" data-del-item="' + it.id + '" title="حذف">🗑</button>' +
     '<div class="stepper"><button data-step="' + it.id + '|-1">−</button><div class="q">' + fmt(it.qty) + "<small>" + esc(it.unit || "") + '</small></div><button data-step="' + it.id + '|1">+</button></div></div>';
@@ -879,6 +891,10 @@ function renderStock(){
     if (await confirmDialog("تحذف قسم «" + cat + "» من الخزين نهائي؟")) { deleteStockCategory(cat); toast("اتحذف القسم"); }
   }));
   document.querySelectorAll("[data-add-cat]").forEach((b) => b.addEventListener("click", () => sheetItem(b.getAttribute("data-add-cat"))));
+  document.querySelectorAll("[data-edit-item]").forEach((b) => b.addEventListener("click", () => {
+    const it = items.find((x) => x.id === b.getAttribute("data-edit-item"));
+    if (it) sheetItem(it.category, it.id);
+  }));
   document.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => {
     const parts = b.getAttribute("data-step").split("|");
     const it = items.find((x) => x.id === parts[0]);

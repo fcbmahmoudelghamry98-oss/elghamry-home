@@ -19,6 +19,7 @@ create table if not exists public.home_items (
   qty numeric not null default 0,
   unit text,
   min_qty numeric,
+  note text,
   in_cart boolean not null default false,
   created_at timestamptz not null default now()
 );
