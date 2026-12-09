@@ -500,62 +500,21 @@ function deleteSaving(id){
   queueOp({kind:"delete", table:"home_savings", id: id});
   saveLocal(); render();
 }
-/* ---- personal plan (حساباتي) with real transfers ---- */
-function planLinkTarget(kind, label){
-  if (kind !== "out") return null;
-  if (label === "مصروف البيت" || label === "مصاريف بيت") return "home_entries";
-  if (label === "مدخرات") return "home_savings";
-  return null;
-}
-function createLinked(row){
-  const target = planLinkTarget(row.kind, row.label);
-  if (!target) return;
-  const lid = uid();
-  if (target === "home_entries"){
-    const e = { id: lid, type: "in", amount: Number(row.amount) || 0, category: null, note: "توزيع حساباتي — " + row.month, entry_date: row.month + "-01", created_at: new Date().toISOString(), created_by: session ? session.user_id : null };
-    entries.push(e); queueOp({kind:"insert", table:"home_entries", row: e});
-  } else {
-    const s = { id: lid, type: "in", amount: Number(row.amount) || 0, note: "توزيع حساباتي — " + row.month, entry_date: row.month + "-01", created_at: new Date().toISOString(), created_by: session ? session.user_id : null };
-    savings.push(s); queueOp({kind:"insert", table:"home_savings", row: s});
-  }
-  row.linked_id = lid;
-}
-function removeLinked(row){
-  if (!row.linked_id) return;
-  const lid = row.linked_id;
-  if (entries.some((e) => e.id === lid)){ entries = entries.filter((e) => e.id !== lid); queueOp({kind:"delete", table:"home_entries", id: lid}); }
-  if (savings.some((s) => s.id === lid)){ savings = savings.filter((s) => s.id !== lid); queueOp({kind:"delete", table:"home_savings", id: lid}); }
-  outbox = outbox.filter((o) => !(o.kind === "insert" && o.row && o.row.id === lid));
-  row.linked_id = null;
-}
-function syncLinked(row){
-  if (!row.linked_id) return;
-  const e = entries.find((x) => x.id === row.linked_id);
-  if (e){ e.amount = Number(row.amount) || 0; queueOp({kind:"update", table:"home_entries", id: e.id, patch:{ amount: e.amount }}); return; }
-  const s = savings.find((x) => x.id === row.linked_id);
-  if (s){ s.amount = Number(row.amount) || 0; queueOp({kind:"update", table:"home_savings", id: s.id, patch:{ amount: s.amount }}); }
-}
+/* ---- personal plan (حساباتي) — planning numbers only, nothing moves ---- */
 function addPlan(data){
   const row = { id: uid(), month: data.month, kind: data.kind, label: data.label, amount: Number(data.amount) || 0, linked_id: null, created_at: new Date().toISOString(), created_by: session ? session.user_id : null };
-  createLinked(row);
   plan.push(row);
   queueOp({kind:"insert", table:"home_plan", row: row});
   saveLocal(); render();
 }
 function updatePlan(id, data){
   const row = plan.find((p) => p.id === id); if (!row) return;
-  const oldTarget = row.linked_id ? (entries.some((e) => e.id === row.linked_id) ? "home_entries" : "home_savings") : null;
-  const newTarget = planLinkTarget(row.kind, data.label);
   row.label = data.label; row.amount = Number(data.amount) || 0;
-  if (oldTarget && oldTarget !== newTarget) removeLinked(row);
-  if (newTarget && !row.linked_id) createLinked(row);
-  else if (newTarget && row.linked_id) syncLinked(row);
-  queueOp({kind:"update", table:"home_plan", id: id, patch:{ label: row.label, amount: row.amount, linked_id: row.linked_id }});
+  queueOp({kind:"update", table:"home_plan", id: id, patch:{ label: row.label, amount: row.amount }});
   saveLocal(); render();
 }
 function deletePlan(id){
   const row = plan.find((p) => p.id === id); if (!row) return;
-  removeLinked(row);
   plan = plan.filter((p) => p.id !== id);
   outbox = outbox.filter((o) => !(o.kind === "insert" && o.row && o.row.id === id));
   queueOp({kind:"delete", table:"home_plan", id: id});
@@ -1215,11 +1174,8 @@ function renderPlan(){
     '<div class="rowline"><div style="flex:1"><span>إجمالي الدخل:</span> <b>' + fmt(tin) + '</b></div>' +
     '<div style="flex:1"><span>إجمالي التوزيعات:</span> <b>' + fmt(tout) + "</b></div></div></div>";
   const rowHtml = (p) => {
-    let sub = "";
-    if (p.linked_id && (p.label === "مصروف البيت" || p.label === "مصاريف بيت")) sub = "بيتضاف لرصيد مصروف البيت تلقائي";
-    else if (p.linked_id && p.label === "مدخرات") sub = "بيتضاف لمدخرات النقدية تلقائي";
     return '<div class="note-row"><div class="nt" data-edit-plan="' + p.id + '" style="cursor:pointer">' + esc(p.label) +
-      '<div class="nm">' + fmt(p.amount) + " جنيه" + (sub ? " · " + sub : "") + "</div></div>" +
+      '<div class="nm">' + fmt(p.amount) + " جنيه</div></div>" +
       '<button class="icon-btn" data-del-plan="' + p.id + '" title="حذف">🗑</button></div>';
   };
   h += '<div class="sec-title">الدخل — إجمالي الدخل: ' + fmt(tin) + ' جنيه</div>';
@@ -1285,7 +1241,7 @@ function renderPlan(){
     if (p) sheetPlan(p.kind, p.id);
   }));
   document.querySelectorAll("[data-del-plan]").forEach((b) => b.addEventListener("click", async () => {
-    if (await confirmDialog("تحذف البند ده؟ لو كان بيحوّل فلوس، التحويل بتاعه هيتشال كمان")) { deletePlan(b.getAttribute("data-del-plan")); toast("اتحذف البند"); }
+    if (await confirmDialog("تحذف البند ده نهائي؟")) { deletePlan(b.getAttribute("data-del-plan")); toast("اتحذف البند"); }
   }));
 }
 function sheetPlan(kind, editId, fixedLabel){
@@ -1297,7 +1253,7 @@ function sheetPlan(kind, editId, fixedLabel){
       : '<div class="f"><label>البند</label><select id="f_cat">' + planLabelOptions(kind, ed ? ed.label : undefined) + "</select></div>" +
         '<div class="f" id="f_cat_other_box" style="display:none"><label>اكتب اسم البند</label><input type="text" id="f_cat_other"></div>') +
     '<div class="f"><label>المبلغ (جنيه)</label><input type="number" id="f_amount" inputmode="decimal" min="0" step="any" value="' + (ed ? (Number(ed.amount) || "") : "") + '"></div>' +
-    (kind === "out" && !fixedLabel ? '<div class="f" style="color:var(--muted); font-size:12.5px">بند «مصاريف بيت» بيتنقل لرصيد البيت تلقائي أول ما تحفظ</div>' : "") +
+
     '<button class="save" id="f_save">حفظ</button><button class="cancel" onclick="closeSheet()">إلغاء</button>'
   );
   if (!fixedLabel) wireCategoryOther();
