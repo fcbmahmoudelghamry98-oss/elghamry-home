@@ -499,7 +499,7 @@ function deleteSaving(id){
 /* ---- personal plan (حساباتي) with real transfers ---- */
 function planLinkTarget(kind, label){
   if (kind !== "out") return null;
-  if (label === "مصروف البيت") return "home_entries";
+  if (label === "مصروف البيت" || label === "مصاريف بيت") return "home_entries";
   if (label === "مدخرات") return "home_savings";
   return null;
 }
@@ -1129,7 +1129,13 @@ const INCOME_FIXED = [
   { label: "مرتب محمود", aliases: ["مرتب محمود", "مرتبي"] },
   { label: "مرتب إسراء", aliases: ["مرتب إسراء"] }
 ];
-const PLAN_OUT_LABELS = ["جمعية", "مصروف البيت", "مدخرات"];
+const PLAN_OUT_LABELS = ["جمعية", "مصاريف بيت", "مدخرات", "أخرى"];
+const OUT_FIXED = [
+  { label: "جمعية", aliases: ["جمعية"] },
+  { label: "مصاريف بيت", aliases: ["مصاريف بيت", "مصروف البيت"] },
+  { label: "أخرى", aliases: ["أخرى"] },
+  { label: "مدخرات", aliases: ["مدخرات"] }
+];
 function planLabelOptions(kind, selected){
   const list = kind === "in" ? PLAN_IN_LABELS : PLAN_OUT_LABELS;
   let out = list.map((l) => '<option value="' + esc(l) + '"' + (selected === l ? " selected" : "") + ">" + esc(l) + "</option>").join("");
@@ -1149,7 +1155,7 @@ function renderPlan(){
     '<div style="flex:1"><span>إجمالي التوزيعات:</span> <b>' + fmt(tout) + "</b></div></div></div>";
   const rowHtml = (p) => {
     let sub = "";
-    if (p.linked_id && p.label === "مصروف البيت") sub = "بيتضاف لرصيد مصروف البيت تلقائي";
+    if (p.linked_id && (p.label === "مصروف البيت" || p.label === "مصاريف بيت")) sub = "بيتضاف لرصيد مصروف البيت تلقائي";
     else if (p.linked_id && p.label === "مدخرات") sub = "بيتضاف لمدخرات النقدية تلقائي";
     return '<div class="note-row"><div class="nt" data-edit-plan="' + p.id + '" style="cursor:pointer">' + esc(p.label) +
       '<div class="nm">' + fmt(p.amount) + " جنيه" + (sub ? " · " + sub : "") + "</div></div>" +
@@ -1166,10 +1172,17 @@ function renderPlan(){
   INCOME_FIXED.forEach((f) => { const r = ins.find((p) => f.aliases.indexOf(p.label) >= 0); if (r) fixedIds[r.id] = true; });
   ins.filter((p) => !fixedIds[p.id]).forEach((p) => { h += rowHtml(p); });
   h += '<button class="mini-add" id="b_pin">+ ضيف دخل تاني</button>';
-  h += '<div class="sec-title">بيروح فين (التوزيعات)</div>';
-  if (!outs.length) h += '<div class="card empty">مفيش توزيعات للشهر ده</div>';
-  outs.forEach((p) => { h += rowHtml(p); });
-  h += '<button class="mini-add" id="b_pout">+ ضيف توزيع</button>';
+  h += '<div class="sec-title">بيروح فين (التوزيعات) — إجمالي التوزيعات: ' + fmt(tout) + ' جنيه</div>';
+  h += '<div class="in3">';
+  OUT_FIXED.forEach((f, i) => {
+    const row = outs.find((p) => f.aliases.indexOf(p.label) >= 0);
+    h += '<div class="inbox" data-outbox="' + i + '"><div class="l">' + esc(f.label) + '</div><div class="v">' + (row ? fmt(row.amount) : "—") + "</div></div>";
+  });
+  h += "</div>";
+  const fixedOutIds = {};
+  OUT_FIXED.forEach((f) => { const r = outs.find((p) => f.aliases.indexOf(p.label) >= 0); if (r) fixedOutIds[r.id] = true; });
+  outs.filter((p) => !fixedOutIds[p.id]).forEach((p) => { h += rowHtml(p); });
+  h += '<button class="mini-add" id="b_pout">+ ضيف توزيع تاني</button>';
   if (!rows.length && plan.some((p) => p.month === shiftMonthStr(planMonth, -1)))
     h += '<button class="mini-add" id="b_pcopy">⧉ انسخ بنود الشهر اللي فات بنفس المبالغ</button>';
   $("#page-plan").innerHTML = h;
@@ -1182,6 +1195,11 @@ function renderPlan(){
     sheetPlan("in", row ? row.id : null, f.label);
   }));
   $("#b_pout").addEventListener("click", () => sheetPlan("out"));
+  document.querySelectorAll("[data-outbox]").forEach((b) => b.addEventListener("click", () => {
+    const f = OUT_FIXED[Number(b.getAttribute("data-outbox"))];
+    const row = plan.find((p) => p.month === planMonth && p.kind === "out" && f.aliases.indexOf(p.label) >= 0);
+    sheetPlan("out", row ? row.id : null, f.label);
+  }));
   const bc = $("#b_pcopy");
   if (bc) bc.addEventListener("click", copyPrevPlan);
   document.querySelectorAll("[data-edit-plan]").forEach((b) => b.addEventListener("click", () => {
@@ -1201,7 +1219,7 @@ function sheetPlan(kind, editId, fixedLabel){
       : '<div class="f"><label>البند</label><select id="f_cat">' + planLabelOptions(kind, ed ? ed.label : undefined) + "</select></div>" +
         '<div class="f" id="f_cat_other_box" style="display:none"><label>اكتب اسم البند</label><input type="text" id="f_cat_other"></div>') +
     '<div class="f"><label>المبلغ (جنيه)</label><input type="number" id="f_amount" inputmode="decimal" min="0" step="any" value="' + (ed ? (Number(ed.amount) || "") : "") + '"></div>' +
-    (kind === "out" ? '<div class="f" style="color:var(--muted); font-size:12.5px">بند «مصروف البيت» بيتنقل لرصيد البيت، وبند «مدخرات» بيتنقل لمدخرات النقدية — تلقائي أول ما تحفظ</div>' : "") +
+    (kind === "out" && !fixedLabel ? '<div class="f" style="color:var(--muted); font-size:12.5px">بند «مصاريف بيت» بيتنقل لرصيد البيت، وبند «مدخرات» بيتنقل لمدخرات النقدية — تلقائي أول ما تحفظ</div>' : "") +
     '<button class="save" id="f_save">حفظ</button><button class="cancel" onclick="closeSheet()">إلغاء</button>'
   );
   if (!fixedLabel) wireCategoryOther();
