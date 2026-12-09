@@ -1129,7 +1129,7 @@ const INCOME_FIXED = [
   { label: "مرتب محمود", aliases: ["مرتب محمود", "مرتبي"] },
   { label: "مرتب إسراء", aliases: ["مرتب إسراء"] }
 ];
-const PLAN_OUT_LABELS = ["جمعية", "مصاريف بيت", "مدخرات", "أخرى"];
+const PLAN_OUT_LABELS = ["جمعية", "مصاريف بيت", "أخرى"];
 const OUT_FIXED = [
   { label: "جمعية", aliases: ["جمعية"] },
   { label: "مصاريف بيت", aliases: ["مصاريف بيت", "مصروف البيت"] },
@@ -1175,12 +1175,19 @@ function renderPlan(){
   h += '<div class="sec-title">بيروح فين (التوزيعات) — إجمالي التوزيعات: ' + fmt(tout) + ' جنيه</div>';
   h += '<div class="in3">';
   OUT_FIXED.forEach((f, i) => {
+    if (f.label === "مدخرات"){
+      let cash = 0;
+      savings.forEach((s) => { cash += s.type === "in" ? (Number(s.amount) || 0) : -(Number(s.amount) || 0); });
+      const av = assets.reduce((s, a) => s + (Number(a.value) || 0), 0);
+      h += '<div class="inbox" data-goto="savings"><div class="l">مدخرات</div><div class="v">' + fmt(cash + av) + '</div><div class="l">دوس يفتح المدخرات ←</div></div>';
+      return;
+    }
     const row = outs.find((p) => f.aliases.indexOf(p.label) >= 0);
     h += '<div class="inbox" data-outbox="' + i + '"><div class="l">' + esc(f.label) + '</div><div class="v">' + (row ? fmt(row.amount) : "—") + "</div></div>";
   });
   h += "</div>";
   const fixedOutIds = {};
-  OUT_FIXED.forEach((f) => { const r = outs.find((p) => f.aliases.indexOf(p.label) >= 0); if (r) fixedOutIds[r.id] = true; });
+  OUT_FIXED.forEach((f) => { if (f.label === "مدخرات") return; const r = outs.find((p) => f.aliases.indexOf(p.label) >= 0); if (r) fixedOutIds[r.id] = true; });
   outs.filter((p) => !fixedOutIds[p.id]).forEach((p) => { h += rowHtml(p); });
   h += '<button class="mini-add" id="b_pout">+ ضيف توزيع تاني</button>';
   if (!rows.length && plan.some((p) => p.month === shiftMonthStr(planMonth, -1)))
@@ -1199,6 +1206,9 @@ function renderPlan(){
     const f = OUT_FIXED[Number(b.getAttribute("data-outbox"))];
     const row = plan.find((p) => p.month === planMonth && p.kind === "out" && f.aliases.indexOf(p.label) >= 0);
     sheetPlan("out", row ? row.id : null, f.label);
+  }));
+  document.querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("click", () => {
+    currentTab = b.getAttribute("data-goto"); render(); window.scrollTo(0, 0);
   }));
   const bc = $("#b_pcopy");
   if (bc) bc.addEventListener("click", copyPrevPlan);
@@ -1219,7 +1229,7 @@ function sheetPlan(kind, editId, fixedLabel){
       : '<div class="f"><label>البند</label><select id="f_cat">' + planLabelOptions(kind, ed ? ed.label : undefined) + "</select></div>" +
         '<div class="f" id="f_cat_other_box" style="display:none"><label>اكتب اسم البند</label><input type="text" id="f_cat_other"></div>') +
     '<div class="f"><label>المبلغ (جنيه)</label><input type="number" id="f_amount" inputmode="decimal" min="0" step="any" value="' + (ed ? (Number(ed.amount) || "") : "") + '"></div>' +
-    (kind === "out" && !fixedLabel ? '<div class="f" style="color:var(--muted); font-size:12.5px">بند «مصاريف بيت» بيتنقل لرصيد البيت، وبند «مدخرات» بيتنقل لمدخرات النقدية — تلقائي أول ما تحفظ</div>' : "") +
+    (kind === "out" && !fixedLabel ? '<div class="f" style="color:var(--muted); font-size:12.5px">بند «مصاريف بيت» بيتنقل لرصيد البيت تلقائي أول ما تحفظ</div>' : "") +
     '<button class="save" id="f_save">حفظ</button><button class="cancel" onclick="closeSheet()">إلغاء</button>'
   );
   if (!fixedLabel) wireCategoryOther();
