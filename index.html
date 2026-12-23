@@ -726,11 +726,14 @@ function recordCartBuy(id, qtyText, price){
   } else {
     entryId = addEntry("out", { amount: price, category: cat, note: note, date: todayISO() }).id;
   }
-  const map = cartBought();
-  map[id] = { qty: qtyText || "", price: price, entryId: entryId, date: todayISO() };
-  saveCartBought(map);
+  // الشراء المكتمل بيشيل الصنف من السلة (هو والمسح اليدوي بس اللي بيشيلوا)
+  it.in_cart = false;
+  queueOp({kind:"update", table:"home_items", id: id, patch:{in_cart: false}});
+  setCartNote(id, "");
+  const map = cartBought(); delete map[id]; saveCartBought(map);
+  saveLocal(); render();
 }
-// السلة بتتغيّر يدويًا بس (🛒 / ✕ / تفريغ السلة) — الشراء وتغيير الكمية والريفريش والمزامنة ما يشيلوش منها حاجة
+// السلة بتتشال منها الحاجة يدويًا (🛒 / ✕ / تفريغ السلة) أو بشراء مكتمل متسجل في المصاريف بس — تغيير الكمية والريفريش والمزامنة ما يشيلوش منها حاجة
 function toggleCart(id){
   const it = items.find((x) => x.id === id); if (!it) return;
   it.in_cart = !it.in_cart;
@@ -758,7 +761,7 @@ function sheetCart(){
   document.querySelectorAll("[data-cart-note]").forEach((inp) => inp.addEventListener("input", () => { setCartNote(inp.getAttribute("data-cart-note"), inp.value); const b = inp.closest(".cart-row").querySelector("[data-cart-toggle]"); if (b) b.classList.toggle("has-note", !!inp.value); }));
   document.querySelectorAll("[data-uncart]").forEach((b) => b.addEventListener("click", () => { toggleCart(b.getAttribute("data-uncart")); sheetCart(); }));
   document.querySelectorAll("[data-cart-buy]").forEach((b) => b.addEventListener("click", () => { const row = b.closest(".cart-row"); const open = row.classList.toggle("buy-open"); if (open){ const inp = row.querySelector("[data-buy-qty]"); if (inp) inp.focus(); } }));
-  document.querySelectorAll("[data-buy-save]").forEach((b) => b.addEventListener("click", () => { const id = b.getAttribute("data-buy-save"); const row = b.closest(".cart-row"); const qtyText = row.querySelector("[data-buy-qty]").value.trim(); const price = Number(row.querySelector("[data-buy-price]").value); if (!price || price <= 0){ toast("اكتب السعر الأول"); return; } b.disabled = true; recordCartBuy(id, qtyText, price); sheetCart(); toast("اتسجل في المصاريف ✓ والصنف لسه في السلة"); }));
+  document.querySelectorAll("[data-buy-save]").forEach((b) => b.addEventListener("click", () => { const id = b.getAttribute("data-buy-save"); const row = b.closest(".cart-row"); const qtyText = row.querySelector("[data-buy-qty]").value.trim(); const price = Number(row.querySelector("[data-buy-price]").value); if (!price || price <= 0){ toast("اكتب السعر الأول"); return; } b.disabled = true; recordCartBuy(id, qtyText, price); sheetCart(); toast("اتسجل في المصاريف واتشال من السلة ✓"); }));
   const cc = $("#c_clear");
   if (cc) cc.addEventListener("click", () => { clearCart(); closeSheet(); toast("السلة اتفضّت"); });
 }
