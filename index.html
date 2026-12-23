@@ -382,6 +382,27 @@ let noteMonth = todayISO().slice(0, 7);
 let notesOpen = false;
 let planMonth = new Date().toISOString().slice(0, 7);
 let signupMode = false;
+let restoreScrollY = 0;
+const SS_UI = "nzm_home_ui", SS_UNLOCK = "nzm_home_unlocked";
+function saveUiState(){
+  try { sessionStorage.setItem(SS_UI, JSON.stringify({ tab: currentTab, stockView: stockView, stockSearch: stockSearch, repType: repType, repCursor: repCursor, planMonth: planMonth, noteMonth: noteMonth, scrollY: window.scrollY || 0 })); } catch(e){}
+}
+function restoreUiState(){
+  try {
+    const u = JSON.parse(sessionStorage.getItem(SS_UI) || "null"); if (!u) return;
+    if (["money","stock","reports","plan"].indexOf(u.tab) > -1) currentTab = u.tab;
+    if (typeof u.stockView === "string" || u.stockView === null) stockView = u.stockView;
+    if (typeof u.stockSearch === "string") stockSearch = u.stockSearch;
+    if (u.repType) repType = u.repType;
+    if (u.repCursor) repCursor = u.repCursor;
+    if (u.planMonth) planMonth = u.planMonth;
+    if (u.noteMonth) noteMonth = u.noteMonth;
+    restoreScrollY = Number(u.scrollY) || 0;
+  } catch(e){}
+}
+window.addEventListener("beforeunload", saveUiState);
+let uiScrollTimer = null;
+window.addEventListener("scroll", () => { clearTimeout(uiScrollTimer); uiScrollTimer = setTimeout(saveUiState, 250); }, { passive: true });
 
 function loadLocal(){
   try { session = JSON.parse(localStorage.getItem(LS_SESSION) || "null"); } catch(e){ session = null; }
@@ -1019,6 +1040,7 @@ function stockItemRow(it, showCat){
     '<div class="stepper"><button data-step="' + it.id + '|-1">−</button><div class="q">' + fmt(it.qty) + "<small>" + esc(it.unit || "") + '</small></div><button data-step="' + it.id + '|1">+</button></div></div>';
 }
 function renderStock(){
+  saveUiState();
   const q = stockSearch.trim();
   const cartCount = items.filter((it) => it.in_cart).length;
   let h = '<input class="search" id="stock_search" type="search" placeholder="دوّر على صنف…" value="' + esc(stockSearch) + '">' +
@@ -1201,6 +1223,7 @@ function planLabelOptions(kind, selected){
   return out + '<option value="__other__">+ اكتب بند بنفسك…</option>';
 }
 function renderPlan(){
+  saveUiState();
   if (settings["plan_pin"] && !planUnlocked){
     $("#page-plan").innerHTML = '<div class="card" style="text-align:center; padding:34px 18px"><div style="font-size:44px">🔒</div>' +
       '<div style="font-weight:900; font-size:18px; margin:10px 0 4px">حساباتي مقفولة</div>' +
@@ -1335,6 +1358,7 @@ function moveCursor(dir){
   repCursor = isoOf(c); renderReports();
 }
 function renderReports(){
+  saveUiState();
   const r = periodRange();
   const list = entries.filter((e) => e.entry_date >= r.start && e.entry_date <= r.end);
   let tin = 0, tout = 0;
@@ -1387,20 +1411,23 @@ function render(){
   $("#page-" + currentTab).classList.add("active");
   document.querySelectorAll("#tabbar button").forEach((b) => b.classList.toggle("on", b.getAttribute("data-tab") === currentTab));
   renderSyncBar();
+  saveUiState();
 }
 document.querySelectorAll("#tabbar button").forEach((b) => b.addEventListener("click", () => { currentTab = b.getAttribute("data-tab"); render(); window.scrollTo(0, 0); }));
 
 function enterApp(){
   appUnlocked = true;
+  try { sessionStorage.setItem(SS_UNLOCK, "1"); } catch(e){}
   $("#login").style.display = "none";
   $("#app").style.display = "block";
   $("#whoami").textContent = session && session.email ? session.email : "";
   render();
+  if (restoreScrollY) { const y = restoreScrollY; restoreScrollY = 0; requestAnimationFrame(() => window.scrollTo(0, y)); }
   syncOutbox();
   pullAll().then((ok) => { if (ok) render(); });
 }
 $("#logoutbtn").addEventListener("click", () => {
-  session = null; saveLocal();
+  session = null; try { sessionStorage.removeItem(SS_UNLOCK); } catch(e){} saveLocal();
   $("#app").style.display = "none"; $("#login").style.display = "block";
 });
 
@@ -1460,6 +1487,7 @@ async function bioVerify(){
 }
 function showLock(){
   appUnlocked = false;
+  try { sessionStorage.removeItem(SS_UNLOCK); } catch(e){}
   $("#app").style.display = "none"; $("#login").style.display = "none";
   $("#applock").style.display = "block";
 }
@@ -1469,7 +1497,7 @@ $("#biounlock").addEventListener("click", async () => {
   } catch(e){ toast("البصمة ما اتقرتش — حاول تاني"); }
 });
 $("#biofallback").addEventListener("click", () => {
-  session = null; saveLocal();
+  session = null; try { sessionStorage.removeItem(SS_UNLOCK); } catch(e){} saveLocal();
   $("#applock").style.display = "none"; $("#login").style.display = "block";
 });
 $("#biobtn").addEventListener("click", () => {
@@ -1500,8 +1528,9 @@ document.addEventListener("visibilitychange", () => {
 
 /* ================= init ================= */
 loadLocal();
+restoreUiState();
 if (!SETUP_DONE){ $("#setupmsg").style.display = "block"; }
-else if (session && bioEnabled()){ showLock(); }
+else if (session && bioEnabled() && !(function(){ try { return sessionStorage.getItem(SS_UNLOCK) === "1"; } catch(e){ return false; } })()){ showLock(); }
 else if (session){ appUnlocked = true; enterApp(); }
 else { $("#login").style.display = "block"; }
 if ("serviceWorker" in navigator){ navigator.serviceWorker.register("sw.js").catch(() => {}); }
