@@ -475,12 +475,16 @@ async function pullAll(){
     ]);
     if (!re.ok || !ri.ok || !rv.ok) return false;
     entries = await re.json(); items = await ri.json(); events = await rv.json();
+    // قاعدة السلة: ما تتمسحش تلقائيًا أبدًا — المزامنة ما تستبدلش إضافة/حذف يدوي لسه ما اترفعش
+    const pendingCart = {};
+    outbox.forEach((o) => { if (o.kind === "update" && o.table === "home_items" && o.patch && ("in_cart" in o.patch)) pendingCart[o.id] = o.patch.in_cart; });
+    items.forEach((it) => { if (it.id in pendingCart) it.in_cart = pendingCart[it.id]; });
     try { const rn = await api("home_notes?select=*&order=created_at.asc"); if (rn.ok) notes = await rn.json(); } catch(e){}
     try { const rc = await api("home_categories?select=*&order=created_at.asc"); if (rc.ok) cats = await rc.json(); } catch(e){}
     try { const rs = await api("home_savings?select=*&order=entry_date.asc,created_at.asc"); if (rs.ok) savings = await rs.json(); } catch(e){}
     try { const rp = await api("home_plan?select=*&order=created_at.asc"); if (rp.ok) plan = await rp.json(); } catch(e){}
     try { const ra = await api("home_assets?select=*&order=created_at.asc"); if (ra.ok) assets = await ra.json(); } catch(e){}
-    try { const rst = await api("home_settings?select=*"); if (rst.ok){ settings = {}; (await rst.json()).forEach((r) => { settings[r.key] = r.value; }); } } catch(e){}
+    try { const rst = await api("home_settings?select=*"); if (rst.ok){ const localCartNotes = settings["cart_notes"]; const notesPending = !!cartNoteTimer || outbox.some((o) => o.kind === "setting" && o.key === "cart_notes"); settings = {}; (await rst.json()).forEach((r) => { settings[r.key] = r.value; }); if (notesPending){ if (localCartNotes) settings["cart_notes"] = localCartNotes; else delete settings["cart_notes"]; } } } catch(e){}
     saveLocal(); return true;
   } catch(e){ return false; }
 }
@@ -689,8 +693,9 @@ function setCartNote(id, text){
   if (Object.keys(clean).length) settings["cart_notes"] = JSON.stringify(clean); else delete settings["cart_notes"];
   saveLocal();
   clearTimeout(cartNoteTimer);
-  cartNoteTimer = setTimeout(() => saveCartNotes(cartNotes()), 600);
+  cartNoteTimer = setTimeout(() => { cartNoteTimer = null; saveCartNotes(cartNotes()); }, 600);
 }
+// السلة بتتغيّر يدويًا بس (🛒 / ✕ / تفريغ السلة) — الشراء وتغيير الكمية والريفريش والمزامنة ما يشيلوش منها حاجة
 function toggleCart(id){
   const it = items.find((x) => x.id === id); if (!it) return;
   it.in_cart = !it.in_cart;
@@ -1433,8 +1438,7 @@ function enterApp(){
   $("#whoami").textContent = session && session.email ? session.email : "";
   render();
   if (restoreScrollY) { const y = restoreScrollY; restoreScrollY = 0; requestAnimationFrame(() => window.scrollTo(0, y)); }
-  syncOutbox();
-  pullAll().then((ok) => { if (ok) render(); });
+  syncOutbox().then(() => pullAll()).then((ok) => { if (ok) render(); });
 }
 $("#logoutbtn").addEventListener("click", () => {
   session = null; try { sessionStorage.removeItem(SS_UNLOCK); } catch(e){} saveLocal();
