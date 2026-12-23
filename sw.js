@@ -1,5 +1,5 @@
 // نظام البيت — Service Worker: بيخزّن هيكل التطبيق عشان يشتغل أوفلاين
-const CACHE = "elghamry-home-v28";
+const CACHE = "elghamry-home-v29";
 const SHELL = ["./", "./index.html", "./config.js", "./manifest.json", "./icon.svg"];
 
 self.addEventListener("install", (e) => {

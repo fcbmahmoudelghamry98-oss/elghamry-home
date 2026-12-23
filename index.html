@@ -97,6 +97,13 @@ main{padding:14px 16px 0; max-width:640px; margin:0 auto}
 .cart-arrow{background:none; border:none; font-size:15px; padding:2px 4px; color:var(--gold-d); cursor:pointer; line-height:1}
 .cart-arrow.has-note{color:var(--gold); font-weight:900}
 .cart-note-wrap{display:none}
+.cart-buy-wrap{display:none; padding:4px 0 6px}
+.cart-row.buy-open .cart-buy-wrap{display:block}
+.cart-buy-fields{display:flex; gap:6px}
+.cart-buy-fields input{flex:1; min-width:0; box-sizing:border-box; padding:7px 9px; border:1px solid #E7DCC4; border-radius:9px; background:#FBF6E9; font-family:inherit; font-size:13.5px; color:inherit}
+.cart-buy-save{width:100%; margin-top:6px; padding:8px; border:none; border-radius:9px; background:var(--gold-d); color:#fff; font-family:inherit; font-weight:800; font-size:13.5px; cursor:pointer}
+.cart-bought{font-size:12px; color:#2E7D32; font-weight:800; padding:2px 0 4px}
+.icon-btn.bought{background:#DFF0DD; box-shadow:inset 0 0 0 1.5px #2E7D32}
 .cart-row.open .cart-note-wrap{display:block}
 .cart-group{border-bottom:1px solid var(--line)}
 .cart-group:last-child{border-bottom:none}
@@ -484,7 +491,7 @@ async function pullAll(){
     try { const rs = await api("home_savings?select=*&order=entry_date.asc,created_at.asc"); if (rs.ok) savings = await rs.json(); } catch(e){}
     try { const rp = await api("home_plan?select=*&order=created_at.asc"); if (rp.ok) plan = await rp.json(); } catch(e){}
     try { const ra = await api("home_assets?select=*&order=created_at.asc"); if (ra.ok) assets = await ra.json(); } catch(e){}
-    try { const rst = await api("home_settings?select=*"); if (rst.ok){ const localCartNotes = settings["cart_notes"]; const notesPending = !!cartNoteTimer || outbox.some((o) => o.kind === "setting" && o.key === "cart_notes"); settings = {}; (await rst.json()).forEach((r) => { settings[r.key] = r.value; }); if (notesPending){ if (localCartNotes) settings["cart_notes"] = localCartNotes; else delete settings["cart_notes"]; } } } catch(e){}
+    try { const rst = await api("home_settings?select=*"); if (rst.ok){ const localCartNotes = settings["cart_notes"]; const localCartBought = settings["cart_bought"]; const notesPending = !!cartNoteTimer || outbox.some((o) => o.kind === "setting" && (o.key === "cart_notes" || o.key === "cart_bought")); settings = {}; (await rst.json()).forEach((r) => { settings[r.key] = r.value; }); if (notesPending){ if (localCartNotes) settings["cart_notes"] = localCartNotes; else delete settings["cart_notes"]; if (localCartBought) settings["cart_bought"] = localCartBought; else delete settings["cart_bought"]; } } } catch(e){}
     saveLocal(); return true;
   } catch(e){ return false; }
 }
@@ -524,6 +531,7 @@ function addEntry(type, data){
     if (it){ it.qty = (Number(it.qty) || 0) + (Number(data.stockQty) || 0); queueOp({kind:"update", table:"home_items", id: it.id, patch:{qty: it.qty}}); }
   }
   saveLocal(); render();
+  return row;
 }
 function deleteEntry(id){
   entries = entries.filter((e) => e.id !== id);
@@ -695,17 +703,45 @@ function setCartNote(id, text){
   clearTimeout(cartNoteTimer);
   cartNoteTimer = setTimeout(() => { cartNoteTimer = null; saveCartNotes(cartNotes()); }, 600);
 }
+function cartBought(){ try { return JSON.parse(settings["cart_bought"] || "{}") || {}; } catch(e){ return {}; } }
+function saveCartBought(map){
+  const value = Object.keys(map).length ? JSON.stringify(map) : null;
+  if (value == null) delete settings["cart_bought"]; else settings["cart_bought"] = value;
+  outbox = outbox.filter((o) => !(o.kind === "setting" && o.key === "cart_bought"));
+  queueOp({kind:"setting", key:"cart_bought", value: value});
+  saveLocal();
+}
+function boughtRecord(id){ const b = cartBought()[id]; if (!b) return null; if (b.entryId && !entries.some((e) => e.id === b.entryId)) return null; return b; }
+function recordCartBuy(id, qtyText, price){
+  const it = items.find((x) => x.id === id); if (!it) return;
+  const note = it.name + (qtyText ? " — " + qtyText : "") + " (من سلة التسوق)";
+  const cat = it.category || "أخرى";
+  const prev = boughtRecord(id);
+  let entryId;
+  if (prev && prev.entryId){
+    const e = entries.find((x) => x.id === prev.entryId);
+    e.amount = price; e.category = cat; e.note = note;
+    queueOp({kind:"update", table:"home_entries", id: e.id, patch:{amount: price, category: cat, note: note}});
+    entryId = e.id; saveLocal(); render();
+  } else {
+    entryId = addEntry("out", { amount: price, category: cat, note: note, date: todayISO() }).id;
+  }
+  const map = cartBought();
+  map[id] = { qty: qtyText || "", price: price, entryId: entryId, date: todayISO() };
+  saveCartBought(map);
+}
 // السلة بتتغيّر يدويًا بس (🛒 / ✕ / تفريغ السلة) — الشراء وتغيير الكمية والريفريش والمزامنة ما يشيلوش منها حاجة
 function toggleCart(id){
   const it = items.find((x) => x.id === id); if (!it) return;
   it.in_cart = !it.in_cart;
-  if (!it.in_cart) setCartNote(id, "");
+  if (!it.in_cart){ setCartNote(id, ""); const bm = cartBought(); if (bm[id]){ delete bm[id]; saveCartBought(bm); } }
   queueOp({kind:"update", table:"home_items", id: id, patch:{in_cart: it.in_cart}});
   saveLocal(); render();
 }
 function clearCart(){
   items.forEach((it) => { if (it.in_cart){ it.in_cart = false; queueOp({kind:"update", table:"home_items", id: it.id, patch:{in_cart: false}}); } });
   saveCartNotes({});
+  saveCartBought({});
   saveLocal(); render();
 }
 const cartOpenGroups = new Set();
@@ -713,7 +749,7 @@ function sheetCart(){
   const cart = items.filter((it) => it.in_cart);
   let h = "<h3>🧺 سلة التسوق</h3>";
   if (!cart.length) h += '<div class="card empty">السلة فاضية — دوس 🛒 جنب أي صنف ناقص عشان ييجي هنا</div>';
-  else { const cn = cartNotes(); const groups = {}; cart.forEach((it) => { const c = it.category || "أخرى"; (groups[c] = groups[c] || []).push(it); }); const order = stockCategories().filter((c) => groups[c]); Object.keys(groups).forEach((c) => { if (order.indexOf(c) === -1) order.push(c); }); const rowHtml = (it) => '<div class="cart-row"><div class="cart-line"><button class="cart-arrow' + (cn[it.id] ? " has-note" : "") + '" data-cart-toggle="' + it.id + '" title="الملحوظة">▸</button><div class="nm">' + esc(it.name) + '</div><div class="u">الموجود: ' + fmt(it.qty) + " " + esc(it.unit || "") + '</div><button class="icon-btn" data-uncart="' + it.id + '" title="شيل من السلة">✕</button></div><div class="cart-note-wrap"><input type="text" class="cart-note" data-cart-note="' + it.id + '" placeholder="ملحوظة / النوع / التفاصيل" value="' + esc(cn[it.id] || "") + '"></div></div>'; h += '<div class="cart-list">' + order.map((c) => '<div class="cart-group' + (cartOpenGroups.has(c) ? " open" : "") + '"><button class="cart-group-head" data-cart-group="' + esc(c) + '"><span class="arr">' + (cartOpenGroups.has(c) ? "▾" : "▸") + '</span><span>' + esc(c) + '</span><span class="cnt">' + groups[c].length + ' صنف</span></button><div class="cart-group-items">' + groups[c].map(rowHtml).join("") + '</div></div>').join("") + "</div>"; }
+  else { const cn = cartNotes(); const groups = {}; cart.forEach((it) => { const c = it.category || "أخرى"; (groups[c] = groups[c] || []).push(it); }); const order = stockCategories().filter((c) => groups[c]); Object.keys(groups).forEach((c) => { if (order.indexOf(c) === -1) order.push(c); }); const rowHtml = (it) => { const b = boughtRecord(it.id); return '<div class="cart-row"><div class="cart-line"><button class="cart-arrow' + (cn[it.id] ? " has-note" : "") + '" data-cart-toggle="' + it.id + '" title="الملحوظة">▸</button><div class="nm">' + esc(it.name) + '</div><div class="u">الموجود: ' + fmt(it.qty) + " " + esc(it.unit || "") + '</div><button class="icon-btn' + (b ? " bought" : "") + '" data-cart-buy="' + it.id + '" title="تم الشراء">✓</button><button class="icon-btn" data-uncart="' + it.id + '" title="شيل من السلة">✕</button></div>' + (b ? '<div class="cart-bought">✓ اتشرى واتسجل في المصاريف: ' + esc(b.qty || "") + (b.qty ? " — " : "") + fmt(b.price) + ' ج (دوس ✓ للتعديل)</div>' : "") + '<div class="cart-note-wrap"><input type="text" class="cart-note" data-cart-note="' + it.id + '" placeholder="ملحوظة / النوع / التفاصيل" value="' + esc(cn[it.id] || "") + '"></div><div class="cart-buy-wrap"><div class="cart-buy-fields"><input type="text" data-buy-qty="' + it.id + '" placeholder="الكمية / الوزن (مثال: 2 كيلو)" value="' + esc(b ? b.qty || "" : "") + '"><input type="number" data-buy-price="' + it.id + '" inputmode="decimal" min="0" step="any" placeholder="السعر (جنيه)" value="' + (b ? b.price : "") + '"></div><button class="cart-buy-save" data-buy-save="' + it.id + '">' + (b ? "تعديل التسجيل في المصاريف" : "✓ تم الشراء — سجل في المصاريف") + '</button></div></div>'; }; h += '<div class="cart-list">' + order.map((c) => '<div class="cart-group' + (cartOpenGroups.has(c) ? " open" : "") + '"><button class="cart-group-head" data-cart-group="' + esc(c) + '"><span class="arr">' + (cartOpenGroups.has(c) ? "▾" : "▸") + '</span><span>' + esc(c) + '</span><span class="cnt">' + groups[c].length + ' صنف</span></button><div class="cart-group-items">' + groups[c].map(rowHtml).join("") + '</div></div>').join("") + "</div>"; }
   if (cart.length) h += '<button class="save" id="c_clear" style="background:var(--terra)">تفريغ السلة</button>';
   h += '<button class="cancel" onclick="closeSheet()">إغلاق</button>';
   openSheet(h);
@@ -721,11 +757,14 @@ function sheetCart(){
   document.querySelectorAll("[data-cart-toggle]").forEach((b) => b.addEventListener("click", () => { const row = b.closest(".cart-row"); const open = row.classList.toggle("open"); b.textContent = open ? "▾" : "▸"; if (open){ const inp = row.querySelector("[data-cart-note]"); if (inp) inp.focus(); } }));
   document.querySelectorAll("[data-cart-note]").forEach((inp) => inp.addEventListener("input", () => { setCartNote(inp.getAttribute("data-cart-note"), inp.value); const b = inp.closest(".cart-row").querySelector("[data-cart-toggle]"); if (b) b.classList.toggle("has-note", !!inp.value); }));
   document.querySelectorAll("[data-uncart]").forEach((b) => b.addEventListener("click", () => { toggleCart(b.getAttribute("data-uncart")); sheetCart(); }));
+  document.querySelectorAll("[data-cart-buy]").forEach((b) => b.addEventListener("click", () => { const row = b.closest(".cart-row"); const open = row.classList.toggle("buy-open"); if (open){ const inp = row.querySelector("[data-buy-qty]"); if (inp) inp.focus(); } }));
+  document.querySelectorAll("[data-buy-save]").forEach((b) => b.addEventListener("click", () => { const id = b.getAttribute("data-buy-save"); const row = b.closest(".cart-row"); const qtyText = row.querySelector("[data-buy-qty]").value.trim(); const price = Number(row.querySelector("[data-buy-price]").value); if (!price || price <= 0){ toast("اكتب السعر الأول"); return; } b.disabled = true; recordCartBuy(id, qtyText, price); sheetCart(); toast("اتسجل في المصاريف ✓ والصنف لسه في السلة"); }));
   const cc = $("#c_clear");
   if (cc) cc.addEventListener("click", () => { clearCart(); closeSheet(); toast("السلة اتفضّت"); });
 }
 function deleteItem(id){
   setCartNote(id, "");
+  const bm = cartBought(); if (bm[id]){ delete bm[id]; saveCartBought(bm); }
   items = items.filter((x) => x.id !== id);
   outbox = outbox.filter((o) => !(o.kind === "insert" && o.row && o.row.id === id));
   queueOp({kind:"delete", table:"home_items", id: id});
