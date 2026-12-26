@@ -763,7 +763,7 @@ function sheetCart(){
   document.querySelectorAll("[data-cart-buy]").forEach((b) => b.addEventListener("click", () => { const row = b.closest(".cart-row"); const open = row.classList.toggle("buy-open"); if (open){ const inp = row.querySelector("[data-buy-qty]"); if (inp) inp.focus(); } }));
   document.querySelectorAll("[data-buy-save]").forEach((b) => b.addEventListener("click", () => { const id = b.getAttribute("data-buy-save"); const row = b.closest(".cart-row"); const qtyText = row.querySelector("[data-buy-qty]").value.trim(); const price = Number(row.querySelector("[data-buy-price]").value); if (!price || price <= 0){ toast("اكتب السعر الأول"); return; } b.disabled = true; recordCartBuy(id, qtyText, price); sheetCart(); toast("اتسجل في المصاريف واتشال من السلة ✓"); }));
   const cc = $("#c_clear");
-  if (cc) cc.addEventListener("click", () => { clearCart(); closeSheet(); toast("السلة اتفضّت"); });
+  if (cc) cc.addEventListener("click", async () => { if (await confirmDialog("متأكد إنك عايز تفضّي السلة كلها؟", "أيوه، فضّي السلة")){ clearCart(); closeSheet(); toast("السلة اتفضّت"); } });
 }
 function deleteItem(id){
   setCartNote(id, "");
@@ -811,8 +811,9 @@ function closeSheet(){ $("#sheetwrap").classList.remove("show"); }
 $("#sheetwrap").addEventListener("click", (e) => { if (e.target.id === "sheetwrap") closeSheet(); });
 
 let confirmResolve = null;
-function confirmDialog(msg){
+function confirmDialog(msg, yesLabel){
   $("#confirmmsg").textContent = msg;
+  $("#confirmyes").textContent = yesLabel || "حذف نهائي";
   $("#confirmwrap").classList.add("show");
   return new Promise((res) => { confirmResolve = res; });
 }
